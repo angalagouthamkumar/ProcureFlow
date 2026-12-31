@@ -1,0 +1,21 @@
+export default {
+  url: 'products',
+  title: 'Products',
+  single: 'product',
+  read: 'AEMPF',
+  create: 'AP',
+  edit: 'AP',
+  columns: ['name', 'sku', 'category', 'referenceUnitPricePaise', 'reorderLevel', 'isActive'],
+  filters: ['search', 'category', 'supplier', 'isActive'],
+  sort: [
+    'name',
+    'sku',
+    'category',
+    'referenceUnitPricePaise',
+    'gstRate',
+    'reorderLevel',
+    'isActive',
+    'createdAt',
+    'updatedAt',
+  ],
+}

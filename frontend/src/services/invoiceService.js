@@ -1,0 +1,28 @@
+export default {
+  url: 'invoices',
+  title: 'Invoices',
+  single: 'invoice',
+  read: 'APFS',
+  create: 'AFS',
+  edit: 'AFS',
+  columns: [
+    'supplierInvoiceNumber',
+    'supplier',
+    'purchaseOrder',
+    'dueDate',
+    'grandTotalPaise',
+    'outstandingAmountPaise',
+    'status',
+  ],
+  filters: ['search', 'supplier', 'purchaseOrder', 'status'],
+  sort: [
+    'internalInvoiceNumber',
+    'supplierInvoiceNumber',
+    'invoiceDate',
+    'dueDate',
+    'grandTotalPaise',
+    'outstandingAmountPaise',
+    'status',
+    'createdAt',
+  ],
+}

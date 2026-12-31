@@ -1,0 +1,27 @@
+export default {
+  url: 'inventory',
+  title: 'Inventory',
+  single: 'Inventory',
+  read: 'AEMPF',
+  create: '',
+  edit: '',
+  columns: [
+    'product',
+    'warehouseLocation',
+    'availableQuantity',
+    'reservedQuantity',
+    'damagedQuantity',
+    'reorderLevel',
+    'stockStatus',
+  ],
+  filters: ['search', 'product', 'warehouseLocation', 'stockStatus'],
+  sort: [
+    'warehouseLocation',
+    'availableQuantity',
+    'reservedQuantity',
+    'reorderLevel',
+    'stockStatus',
+    'lastStockUpdateAt',
+    'createdAt',
+  ],
+}

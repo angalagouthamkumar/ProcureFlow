@@ -1,0 +1,27 @@
+export default {
+  url: 'purchase-requests',
+  title: 'Purchase requests',
+  single: 'purchase request',
+  read: 'AEMPF',
+  create: 'AEMP',
+  edit: 'AEMP',
+  columns: [
+    'requestNumber',
+    'title',
+    'priority',
+    'estimatedTotalPaise',
+    'requiredDeliveryDate',
+    'status',
+  ],
+  filters: ['search', 'department', 'priority', 'status'],
+  sort: [
+    'requestNumber',
+    'title',
+    'estimatedTotalPaise',
+    'priority',
+    'status',
+    'requiredDeliveryDate',
+    'createdAt',
+    'updatedAt',
+  ],
+}

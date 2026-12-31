@@ -1,0 +1,25 @@
+export default {
+  url: 'quotations',
+  title: 'Quotations',
+  single: 'quotation',
+  read: 'AMPFS',
+  create: 'APS',
+  edit: 'APS',
+  columns: [
+    'quotationNumber',
+    'supplier',
+    'purchaseRequest',
+    'totalAmountPaise',
+    'validUntil',
+    'status',
+  ],
+  filters: ['search', 'purchaseRequest', 'supplier', 'status'],
+  sort: [
+    'quotationNumber',
+    'totalAmountPaise',
+    'estimatedDeliveryDays',
+    'validUntil',
+    'status',
+    'createdAt',
+  ],
+}
