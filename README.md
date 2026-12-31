@@ -281,99 +281,6 @@ ProcureFlow/
 └── README.md
 ```
 
-<h2>Getting Started</h2>
-
-<h3>Prerequisites</h3>
-
-<ol>
-<li>Node.js version 24 or later</li>
-<li>npm</li>
-<li>MongoDB Atlas or a local MongoDB replica set</li>
-<li>Git</li>
-</ol>
-
-A MongoDB replica set or sharded cluster is required for transactional procurement workflows.
-
-<h3>Clone the Repository</h3>
-
-```bash
-git clone https://github.com/angalagouthamkumar/ProcureFlow.git
-cd ProcureFlow
-```
-
-<h3>Backend Setup</h3>
-
-```bash
-cd backend
-npm ci
-cp .env.example .env
-```
-
-Configure the environment variables using the provided `.env.example` file. Supply a valid MongoDB connection string, a secure JWT secret and the permitted frontend origin.
-
-For local development, configure the backend to use port 5001.
-
-```bash
-npm run dev
-```
-
-Backend API:
-
-```text
-http://localhost:5001/api/v1
-```
-
-Health endpoint:
-
-```text
-http://localhost:5001/api/health
-```
-
-<h3>Frontend Setup</h3>
-
-Open another terminal from the project root.
-
-```bash
-cd frontend
-npm ci
-```
-
-Configure the frontend environment using its environment template and set the API base URL to match the running backend.
-
-```text
-http://localhost:5001/api/v1
-```
-
-Start the development server.
-
-```bash
-npm run dev
-```
-
-Open the application at:
-
-http://localhost:5173
-
-<h3>Account Provisioning</h3>
-
-Public registration is disabled by default. Users are provisioned through the administrator workspace.
-
-For an initial local development environment, use the provided development seed script with secure credentials.
-
-```bash
-cd backend
-
-ALLOW_DEV_SEED=true \
-SEED_ADMIN_EMAIL='admin@example.com' \
-SEED_ADMIN_PASSWORD='YOUR_STRONG_PASSWORD' \
-SEED_DEFAULT_USER_PASSWORD='YOUR_DEMO_PASSWORD' \
-npm run seed
-```
-
-Replace the example passwords before running the command.
-
-Development seeding must not be used against a production database. The seed script does not overwrite an existing administrator account.
-
 <h2>REST API</h2>
 
 The backend exposes 107 REST API operations, including 105 application operations and two system endpoints.
@@ -505,3 +412,15 @@ From purchase request to financial settlement, in one connected workspace.
 Developed by Goutham Kumar.
 
 </div>
+
+
+<h2>Copyright and License</h2>
+
+Copyright © 2026 Goutham Kumar. All rights reserved.
+
+ProcureFlow is proprietary software. Unauthorized copying,
+modification, redistribution and commercial use of the
+original project materials are prohibited without prior
+written permission from the copyright owner.
+
+See the <a href="./LICENSE">LICENSE</a> file for 
