@@ -406,4 +406,4 @@ modification, redistribution and commercial use of the
 original project materials are prohibited without prior
 written permission from the copyright owner.
 
-See the <a href="./LICENSE">LICENSE</a> file for 
+See the <a href="./LICENSE">LICENSE</a> file for details.
