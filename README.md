@@ -325,23 +325,6 @@ The following results were recorded during application development on 31 Decembe
 
 The browser integration workflow covered all six organizational roles, beginning with purchase request creation and ending with financial settlement and order completion.
 
-<h3>Run Backend Tests</h3>
-
-```bash
-cd backend
-npm test
-```
-
-<h3>Run Frontend Verification</h3>
-
-```bash
-cd frontend
-npm test
-npm run lint
-npm run build
-npm run e2e
-```
-
 <h2>Verified Financial Workflow</h2>
 
 The browser integration test included a complete purchase order settlement with partial and final payments.
