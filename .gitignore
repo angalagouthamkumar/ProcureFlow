@@ -6,3 +6,10 @@ dist/
 *.log
 backend/uploads/
 coverage/
+.env.*
+!.env.example
+*.pem
+*.key
+playwright-report/
+test-results/
+.vite/

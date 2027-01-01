@@ -215,7 +215,7 @@ export default function Dashboard() {
           <Chart view={chart} />
           {'APF'.includes(r) && (
             <small>
-              Aggregate monetary figures assume INR. Review individual records for other currencies.
+              Monetary totals include INR records only. Review individual records for other currencies.
             </small>
           )}
         </>

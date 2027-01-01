@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import GoodsReceipt from '../models/GoodsReceipt.js';
 import Invoice from '../models/Invoice.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
 import { ApiError, sendPaginated, sendSuccess } from '../utils/apiResponse.js';
@@ -26,6 +27,12 @@ import { performThreeWayMatch } from '../services/invoiceMatchingService.js';
 import { notifyRoles } from '../services/notificationService.js';
 import { recordAuditEvent } from '../services/auditService.js';
 import { removeUploadedFileSafe, resolvePrivateUploadPath } from '../middleware/uploadMiddleware.js';
+
+async function validateReceipts(ids, purchaseOrder, session = null) {
+  if (ids?.length && await GoodsReceipt.countDocuments({ _id: { $in: ids }, purchaseOrder }).session(session) !== ids.length) {
+    throw ApiError.badRequest('Each receipt must be unique and belong to this order.');
+  }
+}
 
 const INVOICE_SORT_FIELDS = [
   'internalInvoiceNumber',
@@ -146,102 +153,113 @@ export const listInvoices = asyncHandler(async (req, res) => {
  */
 export const createInvoice = asyncHandler(async (req, res) => {
   try {
-    const po = await PurchaseOrder.findById(req.body.purchaseOrder);
-    if (!po) throw ApiError.badRequest('Referenced purchase order does not exist.');
+    // Serialize child creation with competing writes and closure of the parent.
+    const invoice = await runInTransaction(async (session) => {
+      const po = await PurchaseOrder.findByIdAndUpdate(req.body.purchaseOrder, { $inc: { __v: 1 } }, { session, returnDocument: "after" });
+      if (!po) throw ApiError.badRequest('Referenced purchase order does not exist.');
 
-    if (
-      [
-        PURCHASE_ORDER_STATUS.DRAFT,
-        PURCHASE_ORDER_STATUS.PENDING,
-        PURCHASE_ORDER_STATUS.CANCELLED,
-      ].includes(po.status)
-    ) {
-      throw ApiError.conflict(`Cannot create an invoice for a purchase order in status "${po.status}".`);
-    }
+      if (
+        [
+          PURCHASE_ORDER_STATUS.COMPLETED,
+          PURCHASE_ORDER_STATUS.DRAFT,
+          PURCHASE_ORDER_STATUS.PENDING,
+          PURCHASE_ORDER_STATUS.CANCELLED,
+        ].includes(po.status)
+      ) {
+        throw ApiError.conflict(`Cannot create an invoice for a purchase order in status "${po.status}".`);
+      }
 
-    if (req.user.role === ROLES.SUPPLIER && String(po.supplier) !== req.auth.supplierId) {
-      throw ApiError.forbidden('Suppliers can only submit invoices for their own purchase orders.');
-    }
+      if (req.user.role === ROLES.SUPPLIER && String(po.supplier) !== req.auth.supplierId) {
+        throw ApiError.forbidden('Suppliers can only submit invoices for their own purchase orders.');
+      }
 
-    const supplierInvoiceNumber = req.body.supplierInvoiceNumber.trim().toUpperCase();
-    const duplicate = await Invoice.exists({
-      supplier: po.supplier,
-      supplierInvoiceNumber,
-    });
-    if (duplicate) {
-      throw ApiError.conflict(
-        `Invoice number "${supplierInvoiceNumber}" already exists for this supplier.`,
-        [{ field: 'supplierInvoiceNumber', message: 'Duplicate supplier invoice number.' }]
-      );
-    }
+      await validateReceipts(req.body.goodsReceipts, po._id, session);
+      if (req.body.currency && req.body.currency.toUpperCase() !== po.currency) {
+        throw ApiError.conflict('Invoice currency must match the order.');
+      }
+      const supplierInvoiceNumber = req.body.supplierInvoiceNumber.trim().toUpperCase();
+      const duplicate = await Invoice.exists({
+        supplier: po.supplier,
+        supplierInvoiceNumber,
+      }).session(session);
+      if (duplicate) {
+        throw ApiError.conflict(
+          `Invoice number "${supplierInvoiceNumber}" already exists for this supplier.`,
+          [{ field: 'supplierInvoiceNumber', message: 'Duplicate supplier invoice number.' }]
+        );
+      }
 
-    const totals = computeInvoiceTotals(req.body.items, req.body.shippingChargesPaise || 0);
-    const internalInvoiceNumber = await generateUniqueIdentifier({
-      prefix: 'INV',
-      Model: Invoice,
-      field: 'internalInvoiceNumber',
-    });
+      const totals = computeInvoiceTotals(req.body.items, req.body.shippingChargesPaise || 0);
+      const internalInvoiceNumber = await generateUniqueIdentifier({
+        prefix: 'INV',
+        Model: Invoice,
+        field: 'internalInvoiceNumber',
+      });
 
-    const isSupplierActor = req.user.role === ROLES.SUPPLIER;
-    const invoice = await Invoice.create({
-      supplierInvoiceNumber,
-      internalInvoiceNumber,
-      supplier: po.supplier,
-      purchaseOrder: po._id,
-      goodsReceipts: req.body.goodsReceipts || [],
-      ...totals,
-      invoiceDate: new Date(req.body.invoiceDate),
-      dueDate: new Date(req.body.dueDate),
-      amountPaidPaise: 0,
-      outstandingAmountPaise: totals.grandTotalPaise,
-      currency: (req.body.currency || po.currency || 'INR').toUpperCase(),
-      documentPath: req.uploadedRelativePath || null,
-      status: isSupplierActor ? INVOICE_STATUS.SUBMITTED : INVOICE_STATUS.DRAFT,
-      submittedAt: isSupplierActor ? new Date() : null,
-      threeWayMatchStatus: THREE_WAY_MATCH_STATUS.PENDING,
-      createdBy: req.user._id,
-      statusHistory: [
-        {
-          actor: req.user._id,
-          role: req.user.role,
-          fromStatus: null,
-          toStatus: isSupplierActor ? INVOICE_STATUS.SUBMITTED : INVOICE_STATUS.DRAFT,
-          comments: 'Invoice created.',
-          changedAt: new Date(),
+      const isSupplierActor = req.user.role === ROLES.SUPPLIER;
+      const [invoice] = await Invoice.create([{
+        supplierInvoiceNumber,
+        internalInvoiceNumber,
+        supplier: po.supplier,
+        purchaseOrder: po._id,
+        goodsReceipts: req.body.goodsReceipts || [],
+        ...totals,
+        invoiceDate: new Date(req.body.invoiceDate),
+        dueDate: new Date(req.body.dueDate),
+        amountPaidPaise: 0,
+        outstandingAmountPaise: totals.grandTotalPaise,
+        currency: (req.body.currency || po.currency || 'INR').toUpperCase(),
+        documentPath: req.uploadedRelativePath || null,
+        status: isSupplierActor ? INVOICE_STATUS.SUBMITTED : INVOICE_STATUS.DRAFT,
+        submittedAt: isSupplierActor ? new Date() : null,
+        threeWayMatchStatus: THREE_WAY_MATCH_STATUS.PENDING,
+        createdBy: req.user._id,
+        statusHistory: [
+          {
+            actor: req.user._id,
+            role: req.user.role,
+            fromStatus: null,
+            toStatus: isSupplierActor ? INVOICE_STATUS.SUBMITTED : INVOICE_STATUS.DRAFT,
+            comments: 'Invoice created.',
+            changedAt: new Date(),
+          },
+        ],
+      }], { session });
+
+      await recordAuditEvent({
+        session,
+        req,
+        action: AUDIT_ACTIONS.CREATE,
+        entityType: ENTITY_TYPES.INVOICE,
+        entityId: invoice._id,
+        updatedState: {
+          internalInvoiceNumber: invoice.internalInvoiceNumber,
+          supplierInvoiceNumber: invoice.supplierInvoiceNumber,
+          grandTotalPaise: invoice.grandTotalPaise,
+          status: invoice.status,
         },
-      ],
-    });
+      });
 
-    await recordAuditEvent({
-      req,
-      action: AUDIT_ACTIONS.CREATE,
-      entityType: ENTITY_TYPES.INVOICE,
-      entityId: invoice._id,
-      updatedState: {
-        internalInvoiceNumber: invoice.internalInvoiceNumber,
-        supplierInvoiceNumber: invoice.supplierInvoiceNumber,
-        grandTotalPaise: invoice.grandTotalPaise,
-        status: invoice.status,
-      },
+      await notifyRoles({
+          session,
+        roles: [ROLES.FINANCE_OFFICER, ROLES.ADMIN],
+        excludeUserIds: [req.user._id],
+        title: `New invoice: ${invoice.internalInvoiceNumber}`,
+        message: `Invoice ${invoice.supplierInvoiceNumber} (${invoice.grandTotalPaise} paise) created against ${po.orderNumber}.`,
+        type: NOTIFICATION_TYPES.INVOICE_UPDATE,
+        relatedEntityType: ENTITY_TYPES.INVOICE,
+        relatedEntityId: invoice._id,
+      });
+      return invoice;
     });
-
-    await notifyRoles({
-      roles: [ROLES.FINANCE_OFFICER, ROLES.ADMIN],
-      excludeUserIds: [req.user._id],
-      title: `New invoice: ${invoice.internalInvoiceNumber}`,
-      message: `Invoice ${invoice.supplierInvoiceNumber} (${invoice.grandTotalPaise} paise) created against ${po.orderNumber}.`,
-      type: NOTIFICATION_TYPES.INVOICE_UPDATE,
-      relatedEntityType: ENTITY_TYPES.INVOICE,
-      relatedEntityId: invoice._id,
-    });
-
+    req.uploadCommitted = true;
     return sendSuccess(res, {
       statusCode: 201,
       message: 'Invoice created successfully.',
       data: invoice,
     });
   } catch (err) {
-    if (req.uploadedRelativePath) removeUploadedFileSafe(req.uploadedRelativePath);
+    if (!req.uploadCommitted && req.uploadedRelativePath) removeUploadedFileSafe(req.uploadedRelativePath);
     throw err;
   }
 });
@@ -326,6 +344,7 @@ export const updateInvoice = asyncHandler(async (req, res) => {
     Object.assign(invoice, totals);
     invoice.outstandingAmountPaise = totals.grandTotalPaise - (invoice.amountPaidPaise || 0);
     // Reset match status whenever line items or amounts change
+    if (invoice.status === INVOICE_STATUS.MATCHED) invoice.status = INVOICE_STATUS.SUBMITTED;
     invoice.threeWayMatchStatus = THREE_WAY_MATCH_STATUS.PENDING;
     invoice.discrepancies = [];
   }
@@ -335,14 +354,18 @@ export const updateInvoice = asyncHandler(async (req, res) => {
   }
   if (req.body.invoiceDate) invoice.invoiceDate = new Date(req.body.invoiceDate);
   if (req.body.dueDate) invoice.dueDate = new Date(req.body.dueDate);
-  if (req.body.goodsReceipts) invoice.goodsReceipts = req.body.goodsReceipts;
-  if (req.uploadedRelativePath) {
-    const oldPath = invoice.documentPath;
-    invoice.documentPath = req.uploadedRelativePath;
-    if (oldPath) removeUploadedFileSafe(oldPath);
+  if (req.body.goodsReceipts) {
+    await validateReceipts(req.body.goodsReceipts, invoice.purchaseOrder);
+    invoice.goodsReceipts = req.body.goodsReceipts;
   }
+  const oldPath = invoice.documentPath;
+  if (req.uploadedRelativePath) invoice.documentPath = req.uploadedRelativePath;
 
   await invoice.save();
+  if (req.uploadedRelativePath) {
+    req.uploadCommitted = true;
+    if (oldPath) removeUploadedFileSafe(oldPath);
+  }
 
   await recordAuditEvent({
     req,
@@ -405,7 +428,8 @@ export const matchInvoice = asyncHandler(async (req, res) => {
       throw ApiError.conflict(`Invoice in status "${invoice.status}" cannot be re-matched.`);
     }
 
-    const po = await PurchaseOrder.findById(invoice.purchaseOrder).session(session);
+    // Serialize allocations so concurrent matches cannot consume the same receipts.
+    const po = await PurchaseOrder.findByIdAndUpdate(invoice.purchaseOrder, { $inc: { __v: 1 } }, { session, returnDocument: "after" });
     if (!po) throw ApiError.conflict('Associated purchase order not found.');
 
     const matchResult = await performThreeWayMatch({
@@ -425,6 +449,9 @@ export const matchInvoice = asyncHandler(async (req, res) => {
       invoice.status = INVOICE_STATUS.MATCHED;
       pushInvoiceHistory(invoice, req.user, prevStatus, invoice.status, 'Three-way match passed.');
     } else if (wantOverride) {
+      if (invoice.currency !== po.currency || String(invoice.supplier) !== String(po.supplier)) {
+        throw ApiError.conflict('Supplier and currency must match the order.');
+      }
       const reason = req.body?.overrideReason?.trim();
       if (!reason) {
         throw ApiError.badRequest('A documented overrideReason is required to override matching discrepancies.');

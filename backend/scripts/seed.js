@@ -8,6 +8,7 @@
  * - Never deletes collections or overwrites existing records/credentials.
  * - Clearly marks all created entities as demonstration data.
  */
+import mongoose from 'mongoose';
 import { loadConfig } from '../config/env.js';
 import { connectDB, disconnectDB } from '../config/db.js';
 import Department from '../models/Department.js';
@@ -447,260 +448,263 @@ async function runSeed() {
 
     // 6. Optional reconciled Phase 2 demonstration workflow records (enabled when SEED_INCLUDE_WORKFLOWS=true)
     if (String(process.env.SEED_INCLUDE_WORKFLOWS || '').toLowerCase() === 'true') {
-      const demoLaptop = await Product.findOne({ sku: 'SKU-DEMO-LAP14' });
-      const demoChair = await Product.findOne({ sku: 'SKU-DEMO-CHR01' });
-      const demoProc = await User.findOne({ email: 'procurement@smartprocure.local' });
-      const demoEmp = await User.findOne({ email: 'employee@smartprocure.local' });
-      const demoFin = await User.findOne({ email: 'finance@smartprocure.local' });
+      mongoose.set('transactionAsyncLocalStorage', true);
+      await mongoose.connection.transaction(async () => {
+        const demoLaptop = await Product.findOne({ sku: 'SKU-DEMO-LAP14' });
+        const demoChair = await Product.findOne({ sku: 'SKU-DEMO-CHR01' });
+        const demoProc = await User.findOne({ email: 'procurement@smartprocure.local' });
+        const demoEmp = await User.findOne({ email: 'employee@smartprocure.local' });
+        const demoFin = await User.findOne({ email: 'finance@smartprocure.local' });
 
-      if (demoLaptop && demoChair && demoProc && demoEmp && demoFin && budgetIT) {
-        // Low-stock demo inventory item
-        await Inventory.findOneAndUpdate(
-          { product: demoChair._id, warehouseLocation: 'MAIN' },
-          {
-            $setOnInsert: {
-              product: demoChair._id,
-              warehouseLocation: 'MAIN',
-              availableQuantity: 3,
-              reservedQuantity: 0,
-              damagedQuantity: 0,
-              reorderLevel: 8,
-              stockStatus: INVENTORY_STOCK_STATUS.LOW_STOCK,
-              lastStockUpdateAt: new Date(),
-            },
-          },
-          { upsert: true, returnDocument: 'after' }
-        );
-
-        const existingDemoPr = await PurchaseRequest.findOne({ requestNumber: 'PR-DEMO-2026-0001' });
-        if (!existingDemoPr) {
-          const lineCalc = calculateDocumentTotals({
-            items: [{ quantity: 2, unitPricePaise: 6500000, gstRatePercent: 18 }],
-            shippingChargesPaise: 0,
-          });
-          const pr = await PurchaseRequest.create({
-            requestNumber: 'PR-DEMO-2026-0001',
-            requestedBy: demoEmp._id,
-            department: deptIT._id,
-            title: 'Engineering Laptops (Demo)',
-            businessJustification: 'Demonstration reconciled workflow request.',
-            items: [
-              {
-                product: demoLaptop._id,
-                description: demoLaptop.name,
-                unitOfMeasurement: 'unit',
-                quantity: 2,
-                estimatedUnitPricePaise: 6500000,
-                estimatedLineTotalPaise: 13000000,
-              },
-            ],
-            currency: 'INR',
-            estimatedTotalPaise: 13000000,
-            priority: 'medium',
-            requiredDeliveryDate: new Date('2027-02-15T00:00:00.000Z'),
-            status: PURCHASE_REQUEST_STATUS.ORDERED,
-            assignedApprover: demoManager._id,
-            budget: budgetIT._id,
-            reservedAmountPaise: 0,
-            submittedAt: new Date(),
-            approvedAt: new Date(),
-            orderedAt: new Date(),
-          });
-
-          const qtn = await Quotation.create({
-            quotationNumber: 'QTN-DEMO-2026-0001',
-            supplier: supplierAcme._id,
-            purchaseRequest: pr._id,
-            items: [
-              {
-                product: demoLaptop._id,
-                description: demoLaptop.name,
-                unitOfMeasurement: 'unit',
-                quantity: 2,
-                unitPricePaise: 6500000,
-                discountPaise: 0,
-                gstRate: 18,
-                taxAmountPaise: lineCalc.items[0].taxAmountPaise,
-                lineTotalPaise: lineCalc.items[0].lineTotalPaise,
-              },
-            ],
-            subtotalPaise: lineCalc.subtotalPaise,
-            taxTotalPaise: lineCalc.taxTotalPaise,
-            totalAmountPaise: lineCalc.grandTotalPaise,
-            currency: 'INR',
-            estimatedDeliveryDays: 5,
-            paymentTerms: 'net_30',
-            validUntil: new Date('2027-03-01T00:00:00.000Z'),
-            status: QUOTATION_STATUS.SELECTED,
-            submittedAt: new Date(),
-            selectedAt: new Date(),
-            createdBy: demoProc._id,
-          });
-
-          const demoAddr = {
-            recipientName: 'Smart Procurement HQ (Demo)',
-            line1: '100 Tech Park',
-            city: 'Bengaluru',
-            state: 'Karnataka',
-            postalCode: '560001',
-            country: 'India',
-          };
-
-          const po = await PurchaseOrder.create({
-            orderNumber: 'PO-DEMO-2026-0001',
-            purchaseRequest: pr._id,
-            selectedQuotation: qtn._id,
-            supplier: supplierAcme._id,
-            supplierSnapshot: {
-              companyName: supplierAcme.companyName,
-              supplierCode: supplierAcme.supplierCode,
-              gstin: supplierAcme.gstin,
-              email: supplierAcme.email,
-            },
-            department: deptIT._id,
-            items: [
-              {
-                product: demoLaptop._id,
-                skuSnapshot: demoLaptop.sku,
-                nameSnapshot: demoLaptop.name,
-                unitOfMeasurement: 'unit',
-                quantity: 2,
-                deliveredQuantity: 2,
-                unitPricePaise: 6500000,
-                taxableAmountPaise: lineCalc.subtotalPaise,
-                gstRate: 18,
-                taxAmountPaise: lineCalc.taxTotalPaise,
-                lineTotalPaise: lineCalc.grandTotalPaise,
-              },
-            ],
-            subtotalPaise: lineCalc.subtotalPaise,
-            taxTotalPaise: lineCalc.taxTotalPaise,
-            shippingChargesPaise: 0,
-            grandTotalPaise: lineCalc.grandTotalPaise,
-            currency: 'INR',
-            deliveryAddressSnapshot: demoAddr,
-            billingAddressSnapshot: demoAddr,
-            expectedDeliveryDate: new Date('2027-02-15T00:00:00.000Z'),
-            status: PURCHASE_ORDER_STATUS.DELIVERED,
-            budget: budgetIT._id,
-            budgetReservedAmountPaise: lineCalc.grandTotalPaise - 5000000,
-            createdBy: demoProc._id,
-            approvedBy: demoFin._id,
-            approvedAt: new Date(),
-            sentAt: new Date(),
-            confirmedAt: new Date(),
-            deliveredAt: new Date(),
-          });
-
-          const grn = await GoodsReceipt.create({
-            receiptNumber: 'GRN-DEMO-2026-0001',
-            purchaseOrder: po._id,
-            supplier: supplierAcme._id,
-            items: [
-              {
-                product: demoLaptop._id,
-                description: demoLaptop.name,
-                orderedQuantity: 2,
-                receivedQuantity: 2,
-                acceptedQuantity: 2,
-                rejectedQuantity: 0,
-              },
-            ],
-            receivedBy: demoProc._id,
-            warehouseLocation: 'MAIN',
-            status: GOODS_RECEIPT_STATUS.RECEIVED,
-            inventoryUpdated: true,
-          });
-
+        if (demoLaptop && demoChair && demoProc && demoEmp && demoFin && budgetIT) {
+          // Low-stock demo inventory item
           await Inventory.findOneAndUpdate(
-            { product: demoLaptop._id, warehouseLocation: 'MAIN' },
+            { product: demoChair._id, warehouseLocation: 'MAIN' },
             {
               $setOnInsert: {
-                product: demoLaptop._id,
+                product: demoChair._id,
                 warehouseLocation: 'MAIN',
-                availableQuantity: 2,
+                availableQuantity: 3,
                 reservedQuantity: 0,
                 damagedQuantity: 0,
-                reorderLevel: 5,
+                reorderLevel: 8,
                 stockStatus: INVENTORY_STOCK_STATUS.LOW_STOCK,
                 lastStockUpdateAt: new Date(),
               },
             },
-            { upsert: true }
+            { upsert: true, returnDocument: 'after' }
           );
 
-          const inv = await Invoice.create({
-            supplierInvoiceNumber: 'ACME-DEMO-INV-001',
-            internalInvoiceNumber: 'INV-DEMO-2026-0001',
-            supplier: supplierAcme._id,
-            purchaseOrder: po._id,
-            goodsReceipts: [grn._id],
-            items: [
-              {
-                product: demoLaptop._id,
-                description: demoLaptop.name,
-                quantity: 2,
-                unitPricePaise: 6500000,
-                gstRate: 18,
-                taxAmountPaise: lineCalc.taxTotalPaise,
-                lineTotalPaise: lineCalc.grandTotalPaise,
+          const existingDemoPr = await PurchaseRequest.findOne({ requestNumber: 'PR-DEMO-2026-0001' });
+          if (!existingDemoPr) {
+            const lineCalc = calculateDocumentTotals({
+              items: [{ quantity: 2, unitPricePaise: 6500000, gstRatePercent: 18 }],
+              shippingChargesPaise: 0,
+            });
+            const pr = await PurchaseRequest.create({
+              requestNumber: 'PR-DEMO-2026-0001',
+              requestedBy: demoEmp._id,
+              department: deptIT._id,
+              title: 'Engineering Laptops (Demo)',
+              businessJustification: 'Demonstration reconciled workflow request.',
+              items: [
+                {
+                  product: demoLaptop._id,
+                  description: demoLaptop.name,
+                  unitOfMeasurement: 'unit',
+                  quantity: 2,
+                  estimatedUnitPricePaise: 6500000,
+                  estimatedLineTotalPaise: 13000000,
+                },
+              ],
+              currency: 'INR',
+              estimatedTotalPaise: 13000000,
+              priority: 'medium',
+              requiredDeliveryDate: new Date('2027-02-15T00:00:00.000Z'),
+              status: PURCHASE_REQUEST_STATUS.ORDERED,
+              assignedApprover: demoManager._id,
+              budget: budgetIT._id,
+              reservedAmountPaise: 0,
+              submittedAt: new Date(),
+              approvedAt: new Date(),
+              orderedAt: new Date(),
+            });
+
+            const qtn = await Quotation.create({
+              quotationNumber: 'QTN-DEMO-2026-0001',
+              supplier: supplierAcme._id,
+              purchaseRequest: pr._id,
+              items: [
+                {
+                  product: demoLaptop._id,
+                  description: demoLaptop.name,
+                  unitOfMeasurement: 'unit',
+                  quantity: 2,
+                  unitPricePaise: 6500000,
+                  discountPaise: 0,
+                  gstRate: 18,
+                  taxAmountPaise: lineCalc.items[0].taxAmountPaise,
+                  lineTotalPaise: lineCalc.items[0].lineTotalPaise,
+                },
+              ],
+              subtotalPaise: lineCalc.subtotalPaise,
+              taxTotalPaise: lineCalc.taxTotalPaise,
+              totalAmountPaise: lineCalc.grandTotalPaise,
+              currency: 'INR',
+              estimatedDeliveryDays: 5,
+              paymentTerms: 'net_30',
+              validUntil: new Date('2027-03-01T00:00:00.000Z'),
+              status: QUOTATION_STATUS.SELECTED,
+              submittedAt: new Date(),
+              selectedAt: new Date(),
+              createdBy: demoProc._id,
+            });
+
+            const demoAddr = {
+              recipientName: 'Smart Procurement HQ (Demo)',
+              line1: '100 Tech Park',
+              city: 'Bengaluru',
+              state: 'Karnataka',
+              postalCode: '560001',
+              country: 'India',
+            };
+
+            const po = await PurchaseOrder.create({
+              orderNumber: 'PO-DEMO-2026-0001',
+              purchaseRequest: pr._id,
+              selectedQuotation: qtn._id,
+              supplier: supplierAcme._id,
+              supplierSnapshot: {
+                companyName: supplierAcme.companyName,
+                supplierCode: supplierAcme.supplierCode,
+                gstin: supplierAcme.gstin,
+                email: supplierAcme.email,
               },
-            ],
-            invoiceDate: new Date(),
-            dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-            subtotalPaise: lineCalc.subtotalPaise,
-            taxTotalPaise: lineCalc.taxTotalPaise,
-            grandTotalPaise: lineCalc.grandTotalPaise,
-            amountPaidPaise: 5000000,
-            outstandingAmountPaise: lineCalc.grandTotalPaise - 5000000,
-            currency: 'INR',
-            status: INVOICE_STATUS.PARTIALLY_PAID,
-            threeWayMatchStatus: THREE_WAY_MATCH_STATUS.MATCHED,
-            createdBy: demoFin._id,
-          });
+              department: deptIT._id,
+              items: [
+                {
+                  product: demoLaptop._id,
+                  skuSnapshot: demoLaptop.sku,
+                  nameSnapshot: demoLaptop.name,
+                  unitOfMeasurement: 'unit',
+                  quantity: 2,
+                  deliveredQuantity: 2,
+                  unitPricePaise: 6500000,
+                  taxableAmountPaise: lineCalc.subtotalPaise,
+                  gstRate: 18,
+                  taxAmountPaise: lineCalc.taxTotalPaise,
+                  lineTotalPaise: lineCalc.grandTotalPaise,
+                },
+              ],
+              subtotalPaise: lineCalc.subtotalPaise,
+              taxTotalPaise: lineCalc.taxTotalPaise,
+              shippingChargesPaise: 0,
+              grandTotalPaise: lineCalc.grandTotalPaise,
+              currency: 'INR',
+              deliveryAddressSnapshot: demoAddr,
+              billingAddressSnapshot: demoAddr,
+              expectedDeliveryDate: new Date('2027-02-15T00:00:00.000Z'),
+              status: PURCHASE_ORDER_STATUS.DELIVERED,
+              budget: budgetIT._id,
+              budgetReservedAmountPaise: lineCalc.grandTotalPaise - 5000000,
+              createdBy: demoProc._id,
+              approvedBy: demoFin._id,
+              approvedAt: new Date(),
+              sentAt: new Date(),
+              confirmedAt: new Date(),
+              deliveredAt: new Date(),
+            });
 
-          await Payment.create({
-            paymentReference: 'PAY-DEMO-2026-0001',
-            supplier: supplierAcme._id,
-            invoice: inv._id,
-            purchaseOrder: po._id,
-            amountPaise: 5000000,
-            currency: 'INR',
-            paymentMethod: 'neft',
-            transactionReference: 'DEMO-UTR-0001',
-            paymentDate: new Date(),
-            status: PAYMENT_STATUS.COMPLETED,
-            recordedBy: demoFin._id,
-            remarks: 'Demo partial payment record.',
-          });
+            const grn = await GoodsReceipt.create({
+              receiptNumber: 'GRN-DEMO-2026-0001',
+              purchaseOrder: po._id,
+              supplier: supplierAcme._id,
+              items: [
+                {
+                  product: demoLaptop._id,
+                  description: demoLaptop.name,
+                  orderedQuantity: 2,
+                  receivedQuantity: 2,
+                  acceptedQuantity: 2,
+                  rejectedQuantity: 0,
+                },
+              ],
+              receivedBy: demoProc._id,
+              warehouseLocation: 'MAIN',
+              status: GOODS_RECEIPT_STATUS.RECEIVED,
+              inventoryUpdated: true,
+            });
 
-          // Reconcile demo budget to match committed + spent exactly
-          await Budget.findByIdAndUpdate(budgetIT._id, {
-            $inc: {
-              spentAmountPaise: 5000000,
-              committedAmountPaise: lineCalc.grandTotalPaise - 5000000,
-            },
-          });
+            await Inventory.findOneAndUpdate(
+              { product: demoLaptop._id, warehouseLocation: 'MAIN' },
+              {
+                $setOnInsert: {
+                  product: demoLaptop._id,
+                  warehouseLocation: 'MAIN',
+                  availableQuantity: 2,
+                  reservedQuantity: 0,
+                  damagedQuantity: 0,
+                  reorderLevel: 5,
+                  stockStatus: INVENTORY_STOCK_STATUS.LOW_STOCK,
+                  lastStockUpdateAt: new Date(),
+                },
+              },
+              { upsert: true }
+            );
 
-          await Notification.create({
-            recipient: demoFin._id,
-            title: 'Demo Invoice Partially Paid',
-            message: 'INV-DEMO-2026-0001 has a remaining balance awaiting final settlement.',
-            type: NOTIFICATION_TYPES.PAYMENT_UPDATE,
-            relatedEntityType: ENTITY_TYPES.INVOICE,
-            relatedEntityId: inv._id,
-          });
+            const inv = await Invoice.create({
+              supplierInvoiceNumber: 'ACME-DEMO-INV-001',
+              internalInvoiceNumber: 'INV-DEMO-2026-0001',
+              supplier: supplierAcme._id,
+              purchaseOrder: po._id,
+              goodsReceipts: [grn._id],
+              items: [
+                {
+                  product: demoLaptop._id,
+                  description: demoLaptop.name,
+                  quantity: 2,
+                  unitPricePaise: 6500000,
+                  gstRate: 18,
+                  taxAmountPaise: lineCalc.taxTotalPaise,
+                  lineTotalPaise: lineCalc.grandTotalPaise,
+                },
+              ],
+              invoiceDate: new Date(),
+              dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+              subtotalPaise: lineCalc.subtotalPaise,
+              taxTotalPaise: lineCalc.taxTotalPaise,
+              grandTotalPaise: lineCalc.grandTotalPaise,
+              amountPaidPaise: 5000000,
+              outstandingAmountPaise: lineCalc.grandTotalPaise - 5000000,
+              currency: 'INR',
+              status: INVOICE_STATUS.PARTIALLY_PAID,
+              threeWayMatchStatus: THREE_WAY_MATCH_STATUS.MATCHED,
+              createdBy: demoFin._id,
+            });
 
-          await AuditLog.create({
-            actor: demoFin._id,
-            actorRole: ROLES.FINANCE_OFFICER,
-            action: AUDIT_ACTIONS.PAYMENT_RECORD,
-            entityType: ENTITY_TYPES.INVOICE,
-            entityId: inv._id.toString(),
-            metadata: { demoSeed: true, amountPaise: 5000000 },
-          });
+            await Payment.create({
+              paymentReference: 'PAY-DEMO-2026-0001',
+              supplier: supplierAcme._id,
+              invoice: inv._id,
+              purchaseOrder: po._id,
+              amountPaise: 5000000,
+              currency: 'INR',
+              paymentMethod: 'neft',
+              transactionReference: 'DEMO-UTR-0001',
+              paymentDate: new Date(),
+              status: PAYMENT_STATUS.COMPLETED,
+              recordedBy: demoFin._id,
+              remarks: 'Demo partial payment record.',
+            });
+
+            // Reconcile demo budget to match committed + spent exactly
+            await Budget.findByIdAndUpdate(budgetIT._id, {
+              $inc: {
+                spentAmountPaise: 5000000,
+                committedAmountPaise: lineCalc.grandTotalPaise - 5000000,
+              },
+            });
+
+            await Notification.create({
+              recipient: demoFin._id,
+              title: 'Demo Invoice Partially Paid',
+              message: 'INV-DEMO-2026-0001 has a remaining balance awaiting final settlement.',
+              type: NOTIFICATION_TYPES.PAYMENT_UPDATE,
+              relatedEntityType: ENTITY_TYPES.INVOICE,
+              relatedEntityId: inv._id,
+            });
+
+            await AuditLog.create({
+              actor: demoFin._id,
+              actorRole: ROLES.FINANCE_OFFICER,
+              action: AUDIT_ACTIONS.PAYMENT_RECORD,
+              entityType: ENTITY_TYPES.INVOICE,
+              entityId: inv._id.toString(),
+              metadata: { demoSeed: true, amountPaise: 5000000 },
+            });
+          }
         }
-      }
+      });
     }
 
     console.info('[seed] Completed idempotent development seeding.');

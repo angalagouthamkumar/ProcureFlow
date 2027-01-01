@@ -75,7 +75,7 @@ export async function reserveBudget({ budgetId, amountPaise, session = null }) {
         ],
       },
     },
-    { $inc: { committedAmountPaise: amountPaise } },
+    { $inc: { __v: 1, committedAmountPaise: amountPaise } },
     { returnDocument: 'after', session }
   );
 
@@ -99,7 +99,7 @@ export async function releaseBudgetReservation({ budgetId, amountPaise, session 
       _id: budgetId,
       committedAmountPaise: { $gte: amountPaise },
     },
-    { $inc: { committedAmountPaise: -amountPaise } },
+    { $inc: { __v: 1, committedAmountPaise: -amountPaise } },
     { returnDocument: 'after', session }
   );
 
@@ -149,6 +149,7 @@ export async function recordBudgetExpenditure({
     conditions,
     {
       $inc: {
+        __v: 1,
         committedAmountPaise: -releaseCommittedPaise,
         spentAmountPaise: amountPaise,
       },
@@ -245,6 +246,7 @@ export async function reverseBudgetExpenditure({
     },
     {
       $inc: {
+        __v: 1,
         spentAmountPaise: -amountPaise,
         committedAmountPaise: restoreCommittedPaise,
       },

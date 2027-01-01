@@ -3,13 +3,20 @@ import { ApiError, sendPaginated, sendSuccess } from '../utils/apiResponse.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { parsePagination } from '../utils/queryHelpers.js';
 
+function inbox(user) {
+  return {
+    recipient: user._id,
+    ...(user.accessChangedAt ? { createdAt: { $gt: user.accessChangedAt } } : {}),
+  };
+}
+
 /**
  * GET /api/v1/notifications
  * Strictly scoped to the authenticated recipient.
  */
 export const listNotifications = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req.query);
-  const filter = { recipient: req.user._id };
+  const filter = inbox(req.user);
 
   if (req.query.isRead !== undefined) {
     if (req.query.isRead === 'true') filter.isRead = true;
@@ -40,7 +47,7 @@ export const listNotifications = asyncHandler(async (req, res) => {
  */
 export const getUnreadCount = asyncHandler(async (req, res) => {
   const unreadCount = await Notification.countDocuments({
-    recipient: req.user._id,
+    ...inbox(req.user),
     isRead: false,
   });
 
@@ -56,7 +63,7 @@ export const getUnreadCount = asyncHandler(async (req, res) => {
 export const markAsRead = asyncHandler(async (req, res) => {
   const notification = await Notification.findOne({
     _id: req.params.id,
-    recipient: req.user._id,
+    ...inbox(req.user),
   });
 
   if (!notification) {
@@ -80,7 +87,7 @@ export const markAsRead = asyncHandler(async (req, res) => {
  */
 export const markAllAsRead = asyncHandler(async (req, res) => {
   const result = await Notification.updateMany(
-    { recipient: req.user._id, isRead: false },
+    { ...inbox(req.user), isRead: false },
     { $set: { isRead: true, readAt: new Date() } }
   );
 

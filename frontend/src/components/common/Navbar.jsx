@@ -22,7 +22,14 @@ export default function Navbar({ open }) {
   return (
     <header className="bar between">
       <div className="row">
-        <button className="icon drawerBtn" aria-label="Open navigation" onClick={open}>
+        <button
+          className="icon drawerBtn"
+          aria-label="Open navigation"
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true })
+            open()
+          }}
+        >
           <Menu />
         </button>
         <strong className="drawerBtn">{modules[key]?.title || 'Overview'}</strong>
@@ -45,7 +52,11 @@ export default function Navbar({ open }) {
           <Bell size={20} />
           {data?.unreadCount > 0 && <span className="counter">{data.unreadCount}</span>}
         </Link>
-        <button className="avatar" onClick={() => set(true)} aria-label={'Account menu, ' + initials}>
+        <button
+          className="avatar"
+          onClick={() => set(true)}
+          aria-label={'Account menu, ' + initials}
+        >
           {initials}
         </button>
       </div>

@@ -40,7 +40,7 @@ function registerConnectionListeners() {
 
   mongoose.connection.on('error', (err) => {
     if (process.env.NODE_ENV !== 'test') {
-      console.error(`[db] MongoDB connection error: ${err?.message || 'Unknown error'}`);
+      console.error(`[db] MongoDB connection error: ${err?.name || 'Unknown error'}`);
     }
   });
 }

@@ -46,7 +46,7 @@ export const exportReport = asyncHandler(async (req, res) => {
   }
 
   const dataset = await generateReportDataset(reportType, req.query, req.auth, {
-    limit: MAX_EXPORT_ROWS,
+    limit: format === 'pdf' ? 500 : MAX_EXPORT_ROWS,
     skip: 0,
   });
 

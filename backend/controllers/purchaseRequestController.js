@@ -272,7 +272,7 @@ export const createPurchaseRequest = asyncHandler(async (req, res) => {
   const departmentId =
     req.user.role === ROLES.ADMIN && req.body.department
       ? req.body.department
-      : req.auth.departmentId || req.body.department;
+      : req.auth.departmentId;
 
   if (!departmentId) {
     throw ApiError.badRequest('A valid department is required to create a purchase request.');
@@ -395,7 +395,9 @@ export const getPurchaseRequestById = asyncHandler(async (req, res) => {
     { path: 'requestedBy', select: 'name email role' },
     { path: 'department', select: 'name code manager' },
     { path: 'assignedApprover', select: 'name email role' },
-    { path: 'budget', select: 'name fiscalPeriod currency allocatedAmountPaise committedAmountPaise spentAmountPaise' },
+    { path: 'budget', select: req.auth.role === ROLES.EMPLOYEE
+      ? 'name fiscalPeriod currency'
+      : 'name fiscalPeriod currency allocatedAmountPaise committedAmountPaise spentAmountPaise' },
     { path: 'items.product', select: 'name sku category unitOfMeasurement' },
     { path: 'approvalHistory.actor', select: 'name email role' },
   ]);

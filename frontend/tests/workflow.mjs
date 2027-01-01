@@ -32,7 +32,7 @@ await isolated(async ({ page: p, base, password, origin }) => {
   }
   const shot = async (name) => {
     await p.waitForTimeout(120)
-    await p.screenshot({ path: folder + '/' + name + '.png', fullPage: true })
+    await p.screenshot({ path: folder + '/' + name + '.png', fullPage: name !== 'drawer', animations: 'disabled' })
   }
   async function sizes(key) {
     if (process.env.QUICK) return
@@ -250,7 +250,12 @@ await isolated(async ({ page: p, base, password, origin }) => {
       gstRate: '18',
     })
     if (supplier === 'Acme') {
-      const pdf = await p.pdf()
+      const { buildSimpleReportPdfBuffer } = await import('../../backend/services/reportService.js')
+      const pdf = await buildSimpleReportPdfBuffer(
+        'Supplier offer',
+        [{ header: 'Unit price (INR)', accessor: (row) => row.price }],
+        [{ price }],
+      )
       await p
         .locator('input[type=file]')
         .setInputFiles({ name: 'offer.pdf', mimeType: 'application/pdf', buffer: pdf })
@@ -304,7 +309,13 @@ await isolated(async ({ page: p, base, password, origin }) => {
   await login('procurement')
   await goto(po)
   await link('Record receipt')
-  await fill({ acceptedQuantity: '2' })
+  await fill({ acceptedQuantity: '1' })
+  await confirm('Record receipt')
+  await detail('goods-receipts')
+  await goto(po)
+  await status('Partially delivered')
+  await link('Record receipt')
+  await fill({ acceptedQuantity: '1' })
   await shot('receipt')
   await audit('receipt')
   await confirm('Record receipt')

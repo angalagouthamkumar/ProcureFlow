@@ -37,7 +37,7 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
     throw ApiError.unauthorized('Invalid authentication token payload.', 'INVALID_TOKEN');
   }
 
-  const user = await User.findById(decoded.sub).select('+tokenVersion').populate([
+  const user = await User.findById(decoded.sub).select('+tokenVersion +accessChangedAt').populate([
     { path: 'department', select: 'name code isActive' },
     { path: 'supplier', select: 'companyName supplierCode status' },
   ]);
@@ -63,7 +63,7 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
 
   // Reject tokens issued before tokenVersion bump (password reset, status or role change)
   if (
-    typeof decoded.tv === 'number' &&
+    !Number.isInteger(decoded.tv) ||
     decoded.tv !== (user.tokenVersion || 0)
   ) {
     throw ApiError.unauthorized(

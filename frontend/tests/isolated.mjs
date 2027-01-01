@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
-import { chromium } from 'playwright-core'
+import { chromium, firefox, webkit } from 'playwright-core'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -45,7 +45,9 @@ export async function isolated(run) {
     })
     try {
       await client.connect()
-      await client.db('admin').command({ replSetInitiate: { _id: 'rs0', members: [{ _id: 0, host }] } })
+      await client.db('admin').command({
+        replSetInitiate: { _id: 'rs0', members: [{ _id: 0, host }] },
+      })
     } finally {
       await client.close()
     }
@@ -69,17 +71,15 @@ export async function isolated(run) {
       cwd: '../backend',
       stdio: ['ignore', 'ignore', 'inherit'],
     })
-    await mongoose.connection.db
-      .collection('budgets')
-      .updateMany(
-        {},
-        {
-          $set: {
-            startDate: new Date(Date.now() - 86400000),
-            endDate: new Date(Date.now() + 365 * 86400000),
-          },
+    await mongoose.connection.db.collection('budgets').updateMany(
+      {},
+      {
+        $set: {
+          startDate: new Date(Date.now() - 86400000),
+          endDate: new Date(Date.now() + 365 * 86400000),
         },
-      )
+      },
+    )
     const { createApp } = await import('../../backend/app.js')
     await Promise.all(Object.values(mongoose.models).map((m) => m.init()))
     api = createApp().listen(0, '127.0.0.1')
@@ -92,16 +92,25 @@ export async function isolated(run) {
       logLevel: 'error',
     })
     await vite.listen()
-    browser = await chromium.launch({ channel: 'chrome', headless: true })
-    const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
-    page.setDefaultTimeout(6000)
+    const engine = process.env.E2E_BROWSER || 'chrome'
+    browser =
+      engine === 'chrome'
+        ? await chromium.launch({ channel: 'chrome', headless: true })
+        : await { firefox, webkit }[engine].launch({ headless: true })
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 960 },
+    })
+    page.setDefaultTimeout(12000)
     const errors = []
     page.on('pageerror', (e) => {
       console.log(e.message)
       errors.push(e.message)
     })
     page.on('console', (msg) => {
-      if (['warning', 'error'].includes(msg.type()) && !msg.text().includes('Failed to load resource'))
+      if (
+        ['warning', 'error'].includes(msg.type()) &&
+        !msg.text().includes('Failed to load resource')
+      )
         console.log(msg.text().slice(0, 230))
     })
     page.on('response', (r) => {
@@ -119,7 +128,8 @@ export async function isolated(run) {
     await vite?.close()
     api?.close()
     if (mongoose.connection.readyState === 1 && mongoose.connection.name === 'isolated_ui') {
-      const { removeUploadedFileSafe } = await import('../../backend/middleware/uploadMiddleware.js')
+      const { removeUploadedFileSafe } =
+        await import('../../backend/middleware/uploadMiddleware.js')
       for (const doc of await mongoose.connection.db
         .collection('quotations')
         .find({ documentPath: { $type: 'string' } })

@@ -1,3 +1,4 @@
+import { MonetaryInputError } from '../utils/calculateTotals.js';
 import mongoose from 'mongoose';
 import { ApiError, sendError } from '../utils/apiResponse.js';
 
@@ -31,6 +32,14 @@ export function errorHandler(err, req, res, _next) {
   }
 
   const isProduction = process.env.NODE_ENV === 'production';
+
+  if (err instanceof MonetaryInputError) {
+    return sendError(res, { statusCode: 400, code: 'INVALID_AMOUNT', message: err.message });
+  }
+
+  if (err instanceof mongoose.Error.VersionError) {
+    return sendError(res, { statusCode: 409, code: 'STALE_RECORD', message: 'Record changed. Refresh and retry.' });
+  }
 
   // Operational ApiError
   if (err instanceof ApiError) {
@@ -139,7 +148,7 @@ export function errorHandler(err, req, res, _next) {
   // Log unexpected internal errors without leaking sensitive details to clients
   if (process.env.NODE_ENV !== 'test') {
     console.error(
-      `[error] requestId=${req?.requestId || 'n/a'} method=${req?.method} path=${req?.originalUrl} name=${err?.name || 'Error'} message=${err?.message || 'Unknown error'}`
+      `[error] requestId=${req?.requestId || 'n/a'} method=${req?.method} path=${req?.path} name=${err?.name || 'Error'}`
     );
     if (!isProduction && err?.stack) {
       console.error(err.stack);

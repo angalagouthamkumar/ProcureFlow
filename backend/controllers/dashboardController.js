@@ -37,6 +37,11 @@ function parseDateRange(query, field = 'createdAt') {
   return Object.keys(range).length > 0 ? { [field]: range } : {};
 }
 
+// Counts span all currencies. Only add like-denominated monetary values.
+function sumInr(field) {
+  return { $sum: { $cond: [{ $eq: ['$currency', 'INR'] }, field, 0] } };
+}
+
 function buildRoleFilters(auth) {
   const prFilter = {};
   const poFilter = {};
@@ -61,7 +66,7 @@ function buildRoleFilters(auth) {
     const supId = auth.supplierId ? new mongoose.Types.ObjectId(auth.supplierId) : null;
     prFilter._id = null;
     poFilter.supplier = supId;
-    poFilter.status = { $nin: [PURCHASE_ORDER_STATUS.DRAFT, PURCHASE_ORDER_STATUS.PENDING] };
+    poFilter.$and = [{ status: { $nin: [PURCHASE_ORDER_STATUS.DRAFT, PURCHASE_ORDER_STATUS.PENDING] } }];
     budgetFilter._id = null;
     invoiceFilter.supplier = supId;
     paymentFilter.supplier = supId;
@@ -135,9 +140,9 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
       {
         $group: {
           _id: null,
-          allocatedAmountPaise: { $sum: '$allocatedAmountPaise' },
-          committedAmountPaise: { $sum: '$committedAmountPaise' },
-          spentAmountPaise: { $sum: '$spentAmountPaise' },
+          allocatedAmountPaise: sumInr('$allocatedAmountPaise'),
+          committedAmountPaise: sumInr('$committedAmountPaise'),
+          spentAmountPaise: sumInr('$spentAmountPaise'),
         },
       },
     ]),
@@ -152,8 +157,8 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
       {
         $group: {
           _id: null,
-          totalInvoicedPaise: { $sum: '$grandTotalPaise' },
-          outstandingAmountPaise: { $sum: '$outstandingAmountPaise' },
+          totalInvoicedPaise: sumInr('$grandTotalPaise'),
+          outstandingAmountPaise: sumInr('$outstandingAmountPaise'),
         },
       },
     ]),
@@ -182,7 +187,7 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
         $group: {
           _id: null,
           recordedPaymentsCount: { $sum: 1 },
-          actualExpenditurePaise: { $sum: '$amountPaise' },
+          actualExpenditurePaise: sumInr('$amountPaise'),
         },
       },
     ]),
@@ -196,6 +201,7 @@ export const getDashboardSummary = asyncHandler(async (req, res) => {
     message: 'Dashboard summary retrieved successfully.',
     data: {
       unit: 'paise',
+      currency: 'INR',
       timestampSemantics: 'purchaseRequests/purchaseOrders/invoices by createdAt; payments by paymentDate',
       purchaseRequests: {
         total: totalPurchaseRequests,
@@ -251,7 +257,7 @@ export const getMonthlySpending = asyncHandler(async (req, res) => {
         $group: {
           _id: { year: { $year: '$createdAt' }, month: { $month: '$createdAt' } },
           orderCount: { $sum: 1 },
-          orderedValuePaise: { $sum: '$grandTotalPaise' },
+          orderedValuePaise: sumInr('$grandTotalPaise'),
         },
       },
       { $sort: { '_id.year': 1, '_id.month': 1 } },
@@ -268,7 +274,7 @@ export const getMonthlySpending = asyncHandler(async (req, res) => {
         $group: {
           _id: { year: { $year: '$paymentDate' }, month: { $month: '$paymentDate' } },
           paymentCount: { $sum: 1 },
-          paidExpenditurePaise: { $sum: '$amountPaise' },
+          paidExpenditurePaise: sumInr('$amountPaise'),
         },
       },
       { $sort: { '_id.year': 1, '_id.month': 1 } },
@@ -321,7 +327,7 @@ export const getOrderStatusDistribution = asyncHandler(async (req, res) => {
       $group: {
         _id: '$status',
         count: { $sum: 1 },
-        totalValuePaise: { $sum: '$grandTotalPaise' },
+        totalValuePaise: sumInr('$grandTotalPaise'),
       },
     },
     { $sort: { count: -1 } },
@@ -433,9 +439,9 @@ export const getDepartmentSpending = asyncHandler(async (req, res) => {
     {
       $group: {
         _id: '$department',
-        allocatedAmountPaise: { $sum: '$allocatedAmountPaise' },
-        committedAmountPaise: { $sum: '$committedAmountPaise' },
-        spentAmountPaise: { $sum: '$spentAmountPaise' },
+        allocatedAmountPaise: sumInr('$allocatedAmountPaise'),
+        committedAmountPaise: sumInr('$committedAmountPaise'),
+        spentAmountPaise: sumInr('$spentAmountPaise'),
       },
     },
     {

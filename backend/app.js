@@ -76,11 +76,17 @@ export function createApp(overrideConfig = null) {
 
   // HTTP request logging (never logs headers/bodies/tokens)
   if (!config.isTest) {
+    morgan.token('pathname', req => req.originalUrl.split('?')[0]);
     const morganFormat = config.isProduction
-      ? ':method :url :status :res[content-length] - :response-time ms'
-      : 'dev';
+      ? ':method :pathname :status :res[content-length] - :response-time ms'
+      : ':method :pathname :status - :response-time ms';
     app.use(morgan(morganFormat));
   }
+
+  app.use(config.apiPrefix, (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    next();
+  });
 
   // General API rate limiting
   const apiRateLimiter = createRateLimiter({

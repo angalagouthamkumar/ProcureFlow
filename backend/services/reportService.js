@@ -19,7 +19,7 @@ export const MAX_EXPORT_ROWS = 5000;
 export function sanitizeCsvCell(value) {
   if (value === null || value === undefined) return '""';
   let str = value instanceof Date ? value.toISOString() : String(value);
-  if (/^[=+\-@\t\r]/.test(str)) {
+  if (/^(?:[\t\r\n]|\s*[=+\-@])/.test(str)) {
     str = `'${str}`;
   }
   const escaped = str.replace(/"/g, '""');
@@ -44,7 +44,7 @@ export function buildSimpleReportPdfBuffer(title, columns, rows) {
 
     doc.font('Helvetica-Bold').fontSize(14).fillColor('#0f172a').text(title, 30, 30);
     doc.font('Helvetica').fontSize(8).fillColor('#6b7280').text(
-      `Generated: ${new Date().toISOString()} | Rows: ${rows.length}`,
+      `Generated: ${new Date().toISOString()} | Rows: ${Math.min(rows.length, 500)}`,
       30,
       50
     );
@@ -63,21 +63,24 @@ export function buildSimpleReportPdfBuffer(title, columns, rows) {
 
     drawHeader();
     rows.slice(0, 500).forEach((row, rIdx) => {
-      if (y > 540) {
+      doc.font('Helvetica').fontSize(7);
+      const values = columns.map(col => String(col.accessor(row) ?? ''));
+      const height = Math.max(16, ...values.map(value => doc.heightOfString(value, { width: colWidth - 6 }) + 8));
+      if (y + height > 560) {
         doc.addPage();
         y = 30;
         drawHeader();
       }
-      if (rIdx % 2 === 1) doc.rect(30, y, 780, 16).fill('#f8fafc');
+      if (rIdx % 2 === 1) doc.rect(30, y, 780, height).fill('#f8fafc');
       doc.font('Helvetica').fontSize(7).fillColor('#1f2937');
       columns.forEach((col, i) => {
-        const val = col.accessor(row);
+        const val = values[i];
         doc.text(val === null || val === undefined ? '' : String(val), 34 + i * colWidth, y + 4, {
           width: colWidth - 6,
           ellipsis: true,
         });
       });
-      y += 16;
+      y += height;
     });
 
     doc.end();
@@ -101,6 +104,7 @@ function buildDateFilter(query, field) {
 
 export async function generateReportDataset(reportType, query, auth, { limit = 50, skip = 0 } = {}) {
   const isManager = auth.role === ROLES.MANAGER;
+  if (isManager && reportType !== 'inventory' && !auth.departmentId) throw ApiError.forbidden('Department assignment required.');
   const scopedDept = isManager ? auth.departmentId : query.department;
   if (scopedDept && !isValidObjectId(String(scopedDept))) {
     throw ApiError.badRequest('Invalid department filter ID.');
@@ -131,7 +135,8 @@ export async function generateReportDataset(reportType, query, auth, { limit = 5
         { header: 'Requester', accessor: (r) => r.requestedBy?.name || '' },
         { header: 'Priority', accessor: (r) => r.priority },
         { header: 'Status', accessor: (r) => r.status },
-        { header: 'Estimated (INR)', accessor: (r) => paiseToRupeesString(r.estimatedTotalPaise || 0) },
+        { header: 'Currency', accessor: (r) => r.currency },
+        { header: 'Estimated', accessor: (r) => paiseToRupeesString(r.estimatedTotalPaise || 0) },
         { header: 'Created At', accessor: (r) => r.createdAt?.toISOString?.() || '' },
       ];
       return { title: 'Purchase Requests Report', dateField: 'createdAt', columns, rows, total };
@@ -158,7 +163,7 @@ export async function generateReportDataset(reportType, query, auth, { limit = 5
         { header: 'Department', accessor: (r) => r.department?.name || '' },
         { header: 'Status', accessor: (r) => r.status },
         { header: 'Currency', accessor: (r) => r.currency },
-        { header: 'Grand Total (INR)', accessor: (r) => paiseToRupeesString(r.grandTotalPaise || 0) },
+        { header: 'Grand Total', accessor: (r) => paiseToRupeesString(r.grandTotalPaise || 0) },
         { header: 'Expected Delivery', accessor: (r) => r.expectedDeliveryDate?.toISOString?.().slice(0, 10) || '' },
         { header: 'Created At', accessor: (r) => r.createdAt?.toISOString?.() || '' },
       ];
@@ -229,11 +234,12 @@ export async function generateReportDataset(reportType, query, auth, { limit = 5
         { header: 'Department', accessor: (r) => r.department?.name || '' },
         { header: 'Budget Name', accessor: (r) => r.name },
         { header: 'Period', accessor: (r) => r.fiscalPeriod },
-        { header: 'Allocated (INR)', accessor: (r) => paiseToRupeesString(r.allocatedAmountPaise || 0) },
-        { header: 'Committed (INR)', accessor: (r) => paiseToRupeesString(r.committedAmountPaise || 0) },
-        { header: 'Spent (INR)', accessor: (r) => paiseToRupeesString(r.spentAmountPaise || 0) },
+        { header: 'Currency', accessor: (r) => r.currency },
+        { header: 'Allocated', accessor: (r) => paiseToRupeesString(r.allocatedAmountPaise || 0) },
+        { header: 'Committed', accessor: (r) => paiseToRupeesString(r.committedAmountPaise || 0) },
+        { header: 'Spent', accessor: (r) => paiseToRupeesString(r.spentAmountPaise || 0) },
         {
-          header: 'Remaining (INR)',
+          header: 'Remaining',
           accessor: (r) =>
             paiseToRupeesString(
               Math.max(0, (r.allocatedAmountPaise || 0) - (r.committedAmountPaise || 0) - (r.spentAmountPaise || 0))
@@ -272,8 +278,9 @@ export async function generateReportDataset(reportType, query, auth, { limit = 5
         { header: 'PO #', accessor: (r) => r.purchaseOrder?.orderNumber || '' },
         { header: 'Status', accessor: (r) => r.status },
         { header: 'Match Status', accessor: (r) => r.threeWayMatchStatus },
-        { header: 'Total (INR)', accessor: (r) => paiseToRupeesString(r.grandTotalPaise || 0) },
-        { header: 'Outstanding (INR)', accessor: (r) => paiseToRupeesString(r.outstandingAmountPaise || 0) },
+        { header: 'Currency', accessor: (r) => r.currency },
+        { header: 'Total', accessor: (r) => paiseToRupeesString(r.grandTotalPaise || 0) },
+        { header: 'Outstanding', accessor: (r) => paiseToRupeesString(r.outstandingAmountPaise || 0) },
       ];
       return { title: 'Invoices Report', dateField: 'invoiceDate', columns, rows, total };
     }
@@ -300,7 +307,8 @@ export async function generateReportDataset(reportType, query, auth, { limit = 5
         { header: 'Invoice #', accessor: (r) => r.invoice?.internalInvoiceNumber || '' },
         { header: 'PO #', accessor: (r) => r.purchaseOrder?.orderNumber || '' },
         { header: 'Method', accessor: (r) => r.paymentMethod },
-        { header: 'Amount (INR)', accessor: (r) => paiseToRupeesString(r.amountPaise || 0) },
+        { header: 'Currency', accessor: (r) => r.currency },
+        { header: 'Amount', accessor: (r) => paiseToRupeesString(r.amountPaise || 0) },
         { header: 'Status', accessor: (r) => r.status },
         { header: 'Payment Date', accessor: (r) => r.paymentDate?.toISOString?.().slice(0, 10) || '' },
       ];

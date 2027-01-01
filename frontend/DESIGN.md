@@ -37,3 +37,7 @@ The source of truth is [tokens.css](src/styles/tokens.css). Tailwind v4 exposes 
 - At 320–680px stack form fields and keep controls touchable. Test the mobile drawer, tablet widths, 1280px desktop and larger workspaces. Avoid page-level horizontal scrolling.
 - Target WCAG 2.2 AA. Check keyboard traversal, skip navigation, dialog focus return, labels, error announcements, contrast, zoom and reduced motion. Automated checks cover a subset of those requirements.
 - Before accepting a change, verify the authorized success path, permission refusal, slow and empty responses, validation failures and retry. Confirm decimal conversion, balance updates and cache isolation. Run lint, tests, build and isolated Chrome review. Document limitations in the [Phase 3 checklist](../docs/PHASE3_PROGRESS.md).
+
+### Phase 4 checks
+
+Keep the native dialog and return focus to the drawer opener, including on WebKit pointer activation. Comparison actions require a complete offer. Keep INR totals distinct from counts across currencies. [Browser evidence](../docs/TESTING.md) covers representative screens at eight widths. The palette, typography and spacing tokens are unchanged.

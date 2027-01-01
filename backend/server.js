@@ -44,9 +44,15 @@ async function startServer() {
   }
 
   try {
-    await connectDB(config.mongoUri);
+    const db = await connectDB(config.mongoUri);
+    if (config.isProduction) {
+      const hello = await db.connection.db.command({ hello: 1 });
+      if (!hello.logicalSessionTimeoutMinutes || !(hello.setName || hello.msg === 'isdbgrid')) {
+        throw new Error('Production requires a replica set or sharded cluster with sessions.');
+      }
+    }
   } catch (err) {
-    console.error(`[db] Initial MongoDB connection failed: ${err?.message || 'Unknown error'}`);
+    console.error(`[db] Initial MongoDB connection failed: ${err?.name || 'Unknown error'}`);
     process.exit(1);
   }
 

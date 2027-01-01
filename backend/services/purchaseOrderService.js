@@ -86,6 +86,7 @@ export async function buildPurchaseOrderItemsAndTotals({
 
   const items = rawItems.map((raw, idx) => {
     const product = raw.product ? productsMap.get(String(raw.product)) : null;
+    if (raw.product && !product?.isActive) throw ApiError.badRequest('Order product is missing or inactive.');
     const lineTotals = computed.items[idx];
     const gstRate = raw.gstRate ?? product?.gstRate ?? 0;
     const gstSplit = splitGstComponents({

@@ -42,6 +42,9 @@ test('financial calculations use exact integer minor units (paise)', () => {
   // Rounding half-up check: 0.25% of 1000 paise = 2.5 -> 3 paise
   assert.equal(calculatePercentagePaise(1000, 0.25), 3);
 
+  assert.throws(() => calculateLineItemTotals({ discountPaise: -1 }), /discountPaise/);
+  assert.throws(() => calculateLineItemTotals({ discountRatePercent: -1 }), /Discount rate/);
+  assert.equal(calculateLineItemTotals({ quantity: 1, unitPricePaise: 101, discountRatePercent: 50 }).discountPaise, 51);
   const line = calculateLineItemTotals({
     quantity: 3,
     unitPricePaise: 1999,

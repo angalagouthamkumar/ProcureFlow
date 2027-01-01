@@ -4,6 +4,8 @@
  * 1.00 INR = 100 paise.
  */
 
+export class MonetaryInputError extends RangeError {}
+
 export function isNonNegativeSafeInteger(value) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
@@ -14,14 +16,14 @@ export function isPositiveSafeInteger(value) {
 
 export function assertNonNegativePaise(value, fieldName = 'amount') {
   if (!isNonNegativeSafeInteger(value)) {
-    throw new RangeError(`${fieldName} must be a non-negative safe integer in minor units (paise).`);
+    throw new MonetaryInputError(`${fieldName} must be a non-negative safe integer in minor units (paise).`);
   }
   return value;
 }
 
 export function assertSafeQuantity(value, fieldName = 'quantity') {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new RangeError(`${fieldName} must be a non-negative finite number.`);
+    throw new MonetaryInputError(`${fieldName} must be a non-negative finite number.`);
   }
   return value;
 }
@@ -36,7 +38,7 @@ export function rupeesToPaise(input) {
   }
   const normalized = String(input).trim();
   if (!/^-?\d+(\.\d{1,2})?$/.test(normalized)) {
-    throw new RangeError('Amount must be a valid decimal with at most 2 decimal places.');
+    throw new MonetaryInputError('Amount must be a valid decimal with at most 2 decimal places.');
   }
   const isNegative = normalized.startsWith('-');
   const unsigned = isNegative ? normalized.slice(1) : normalized;
@@ -44,7 +46,7 @@ export function rupeesToPaise(input) {
   const paddedFrac = frac.padEnd(2, '0');
   const result = Number(BigInt(whole) * 100n + BigInt(paddedFrac));
   if (!Number.isSafeInteger(result)) {
-    throw new RangeError('Amount exceeds safe integer range.');
+    throw new MonetaryInputError('Amount exceeds safe integer range.');
   }
   return isNegative ? -result : result;
 }
@@ -68,11 +70,11 @@ export function paiseToRupeesString(paise) {
  */
 export function percentToBasisPoints(percent, fieldName = 'rate') {
   if (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0 || percent > 100) {
-    throw new RangeError(`${fieldName} must be a number between 0 and 100.`);
+    throw new MonetaryInputError(`${fieldName} must be a number between 0 and 100.`);
   }
   const scaled = Math.round(percent * 100);
   if (Math.abs(percent * 100 - scaled) > 1e-6) {
-    throw new RangeError(`${fieldName} supports at most 2 decimal places.`);
+    throw new MonetaryInputError(`${fieldName} supports at most 2 decimal places.`);
   }
   return scaled;
 }
@@ -89,7 +91,7 @@ export function calculatePercentagePaise(amountPaise, ratePercent) {
   // round half up: (numerator + 5000) / 10000
   const result = (numerator + 5000n) / 10000n;
   if (result > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new RangeError('Calculated percentage amount exceeds safe integer range.');
+    throw new MonetaryInputError('Calculated percentage amount exceeds safe integer range.');
   }
   return Number(result);
 }
@@ -105,13 +107,13 @@ export function multiplyQuantityByUnitPricePaise(quantity, unitPricePaise) {
 
   const qtyScaled = Math.round(quantity * 1000);
   if (Math.abs(quantity * 1000 - qtyScaled) > 1e-6) {
-    throw new RangeError('quantity supports at most 3 decimal places.');
+    throw new MonetaryInputError('quantity supports at most 3 decimal places.');
   }
 
   const numerator = BigInt(qtyScaled) * BigInt(unitPricePaise);
   const result = (numerator + 500n) / 1000n;
   if (result > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new RangeError('Calculated line subtotal exceeds safe integer range.');
+    throw new MonetaryInputError('Calculated line subtotal exceeds safe integer range.');
   }
   return Number(result);
 }
@@ -129,15 +131,18 @@ export function calculateLineItemTotals({
   const grossPaise = multiplyQuantityByUnitPricePaise(quantity, unitPricePaise);
 
   let computedDiscountPaise = 0;
+  assertNonNegativePaise(discountPaise, 'discountPaise');
+  if (!Number.isFinite(discountRatePercent) || discountRatePercent < 0 || discountRatePercent > 100) {
+    throw new MonetaryInputError('Discount rate must be between 0 and 100.');
+  }
   if (discountPaise > 0) {
-    assertNonNegativePaise(discountPaise, 'discountPaise');
     computedDiscountPaise = discountPaise;
   } else if (discountRatePercent > 0) {
     computedDiscountPaise = calculatePercentagePaise(grossPaise, discountRatePercent);
   }
 
   if (computedDiscountPaise > grossPaise) {
-    throw new RangeError('Discount cannot exceed line gross amount.');
+    throw new MonetaryInputError('Discount cannot exceed line gross amount.');
   }
 
   const taxableAmountPaise = grossPaise - computedDiscountPaise;
@@ -145,7 +150,7 @@ export function calculateLineItemTotals({
   const lineTotalPaise = taxableAmountPaise + taxAmountPaise;
 
   if (!Number.isSafeInteger(lineTotalPaise)) {
-    throw new RangeError('Line total exceeds safe integer range.');
+    throw new MonetaryInputError('Line total exceeds safe integer range.');
   }
 
   return {
@@ -183,7 +188,7 @@ export function calculateDocumentTotals({ items = [], shippingChargesPaise = 0 }
   const grandTotalPaise = subtotalPaise + taxTotalPaise + shippingChargesPaise;
 
   if (!Number.isSafeInteger(grandTotalPaise)) {
-    throw new RangeError('Document grand total exceeds safe integer range.');
+    throw new MonetaryInputError('Document grand total exceeds safe integer range.');
   }
 
   return {
@@ -219,7 +224,7 @@ export function calculateInvoiceBalance({ grandTotalPaise = 0, amountPaidPaise =
   assertNonNegativePaise(grandTotalPaise, 'grandTotalPaise');
   assertNonNegativePaise(amountPaidPaise, 'amountPaidPaise');
   if (amountPaidPaise > grandTotalPaise) {
-    throw new RangeError('Amount paid cannot exceed invoice grand total.');
+    throw new MonetaryInputError('Amount paid cannot exceed invoice grand total.');
   }
   return {
     grandTotalPaise,

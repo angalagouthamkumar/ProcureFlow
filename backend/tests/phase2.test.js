@@ -125,7 +125,7 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
     dbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-proc-rs-'));
 
     mongodProc = spawn(
-      '/opt/homebrew/bin/mongod',
+      process.env.MONGOD_BINARY || 'mongod',
       [
         '--replSet', 'rs0',
         '--dbpath', dbDir,
@@ -188,17 +188,18 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
   after(async () => {
     if (mongoose.connection.readyState === 1 && models.Quotation) {
       const { removeUploadedFileSafe } = await import('../middleware/uploadMiddleware.js');
-      for (const file of await models.Quotation.distinct('documentPath')) {
+      const files = await Promise.all([models.Quotation, models.Invoice].map(model => model.distinct('documentPath')));
+      for (const file of files.flat()) {
         if (file) removeUploadedFileSafe(file);
       }
     }
     if (server) await new Promise((r) => server.close(r));
     if (dbMod) await dbMod.disconnectDB();
-    if (mongodProc && !mongodProc.killed) {
-      mongodProc.kill('SIGTERM');
+    if (mongodProc?.pid && mongodProc.exitCode === null && mongodProc.signalCode === null) {
+      // Never remove the database directory while mongod is flushing its journal.
       await new Promise((resolve) => {
         mongodProc.once('exit', resolve);
-        setTimeout(resolve, 4000);
+        mongodProc.kill('SIGTERM');
       });
     }
     if (dbDir && fs.existsSync(dbDir)) {
@@ -220,6 +221,7 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
     assert.equal(reportServiceMod.sanitizeCsvCell('=CMD("evil")'), `"'=CMD(""evil"")"`);
     assert.equal(reportServiceMod.sanitizeCsvCell('+1+1'), `"'+1+1"`);
     assert.equal(reportServiceMod.sanitizeCsvCell('@SUM(A1)'), `"'@SUM(A1)"`);
+    assert.equal(reportServiceMod.sanitizeCsvCell('  =1'), `"'  =1"`);
     assert.equal(reportServiceMod.sanitizeCsvCell('Normal Text'), '"Normal Text"');
   });
 
@@ -372,6 +374,10 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
     assert.ok(dupPrRes.json.data.duplicateWarnings.length >= 1);
     assert.equal(dupPrRes.json.data.duplicateWarnings[0].similarityType, 'exact');
 
+    const duplicate = '/api/v1/purchase-requests/' + dupPrRes.json.data.purchaseRequest._id;
+    assert.equal((await api('PATCH', duplicate, { token: ctx.empToken, body: { title: 'Duplicate order' } })).status, 200);
+    assert.equal((await api('POST', duplicate + '/cancel', { token: ctx.empToken, body: { reason: 'Duplicate request' } })).status, 200);
+
     // Submit PR
     const subRes = await api('POST', `/api/v1/purchase-requests/${ctx.pr._id}/submit`, {
       token: ctx.empToken,
@@ -431,6 +437,10 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
     // Verify private quotation PDF download works for authorized supplier & blocked for competitor
     assert.equal((await api('GET', `/api/v1/quotations/${ctx.q1._id}/document`, { token: ctx.sup1Token })).status, 200);
     assert.equal((await api('GET', `/api/v1/quotations/${ctx.q1._id}/document`, { token: ctx.sup2Token })).status, 403);
+
+    assert.equal((await api('PATCH', '/api/v1/quotations/' + ctx.q1._id, {
+      token: ctx.sup1Token, body: { notes: 'Delivery confirmed' },
+    })).status, 200);
 
     // Submit Sup1 draft quotation
     assert.equal((await api('POST', `/api/v1/quotations/${ctx.q1._id}/submit`, { token: ctx.sup1Token })).status, 200);
@@ -584,7 +594,7 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
     assert.equal(overGrn.status, 409);
 
     // Final Goods Receipt (accepted 2) -> PO becomes delivered, inventory becomes 4 (in_stock)
-    const grn2 = await api('POST', '/api/v1/goods-receipts', {
+    const remainingReceipt = () => api('POST', '/api/v1/goods-receipts', {
       token: ctx.procToken,
       body: {
         purchaseOrder: ctx.po._id,
@@ -592,7 +602,9 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
         items: [{ product: ctx.product._id, description: 'Workstation Laptop', receivedQuantity: 2, acceptedQuantity: 2, rejectedQuantity: 0 }],
       },
     });
-    assert.equal(grn2.status, 201);
+    const receipts = await Promise.all([remainingReceipt(), remainingReceipt()]);
+    assert.deepEqual(receipts.map(x => x.status).sort(), [201, 409]);
+    const grn2 = receipts.find(x => x.status === 201);
     assert.equal(grn2.json.data.purchaseOrderStatus, 'delivered');
 
     inv = await models.Inventory.findOne({ product: ctx.product._id, warehouseLocation: 'MAIN' });
@@ -693,7 +705,21 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
       409
     );
 
-    const matchOk = await api('POST', `/api/v1/invoices/${ctx.invoice._id}/match`, { token: ctx.finToken });
+    const rival = await api('POST', '/api/v1/invoices', {
+      token: ctx.sup1Token,
+      body: { supplierInvoiceNumber: 'ALPHA-RACE', purchaseOrder: ctx.po._id,
+        items: [{ ...line, quantity: 4 }], invoiceDate: dateAfter(0), dueDate: dateAfter(30) },
+    });
+    assert.equal(rival.status, 201);
+    const matches = await Promise.all([ctx.invoice, rival.json.data].map(row =>
+      api('POST', `/api/v1/invoices/${row._id}/match`, { token: ctx.finToken })));
+    assert.deepEqual(matches.map(x => x.json.data.invoice.status).sort(), ['discrepancy', 'matched']);
+    const matchOk = matches.find(x => x.json.data.invoice.status === 'matched');
+    ctx.invoice = matchOk.json.data.invoice;
+    const loser = matches.find(x => x !== matchOk).json.data.invoice;
+    assert.equal((await api('POST', `/api/v1/invoices/${loser._id}/reject`, {
+      token: ctx.finToken, body: { reason: 'Duplicate allocation.' },
+    })).status, 200);
     assert.equal(matchOk.status, 200);
     assert.equal(matchOk.json.data.invoice.threeWayMatchStatus, 'matched');
     assert.equal((await api('POST', `/api/v1/invoices/${ctx.invoice._id}/approve`, { token: ctx.finToken })).status, 200);
@@ -775,6 +801,34 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
     assert.equal(dash.json.data.finance.actualPaidExpenditurePaise, 22656000);
 
     // 12. Reports & CSV export
+    const read = (path, token) => api('GET', '/api/v1/' + path, { token });
+    for (const path of [`quotations/${ctx.q1._id}`, `quotations/${ctx.q1._id}/document`,
+      `quotations/compare/${ctx.pr._id}`, `purchase-orders/${ctx.po._id}/pdf`]) {
+      assert.equal((await read(path, ctx.mgrAToken)).status, 200, path);
+      assert.equal((await read(path, ctx.mgrBToken)).status, 403, path);
+    }
+    for (const path of [`quotations?purchaseRequest=${ctx.pr._id}`, `goods-receipts?purchaseOrder=${ctx.po._id}`]) {
+      const own = await read(path, ctx.mgrAToken);
+      assert.ok(own.json.data.length > 0);
+      assert.deepEqual((await read(path, ctx.mgrBToken)).json.data, []);
+      if (path.startsWith('goods')) assert.equal((await read('goods-receipts/' + own.json.data[0]._id, ctx.mgrBToken)).status, 403);
+    }
+    const exportPath = 'reports/export?type=purchase-orders&format=csv&department=' + ctx.deptA._id;
+    for (const [token, allowed] of [[ctx.mgrAToken, true], [ctx.mgrBToken, false]]) {
+      const csv = await read(exportPath, token);
+      assert.equal(csv.status, 200);
+      assert.equal(csv.text.includes(ctx.po.orderNumber), allowed);
+      assert.equal((await read('dashboard/summary', token)).json.data.purchaseOrders.total, Number(allowed));
+    }
+    const supplierOrder = await read('purchase-orders/' + ctx.po._id, ctx.sup1Token);
+    assert.equal(supplierOrder.status, 200);
+    assert.equal(supplierOrder.json.data.budget, undefined);
+    assert.equal(supplierOrder.json.data.budgetReservedAmountPaise, undefined);
+    assert.equal((await read('invoices/' + ctx.invoice._id, ctx.sup2Token)).status, 403);
+    assert.equal((await read('invoices/' + ctx.invoice._id + '/document', ctx.sup2Token)).status, 403);
+    assert.equal((await read('payments', ctx.sup1Token)).status, 403);
+    const ownQuote = await read('quotations/' + ctx.q1._id, ctx.sup1Token);
+    assert.equal(ownQuote.json.data.purchaseRequest.items[0].estimatedUnitPricePaise, undefined);
     const csvRes = await api('GET', '/api/v1/reports/export?type=purchase-orders&format=csv', { token: ctx.adminToken });
     assert.equal(csvRes.status, 200);
     assert.ok(csvRes.headers.get('content-type').includes('text/csv'));
@@ -811,6 +865,7 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
     })).json.data;
 
     const { reserveBudget } = await import('../services/budgetService.js');
+    const stale = await models.Budget.findById(tightBudget._id);
     const results = await Promise.allSettled([
       reserveBudget({ budgetId: tightBudget._id, amountPaise: 600000 }),
       reserveBudget({ budgetId: tightBudget._id, amountPaise: 600000 }),
@@ -821,6 +876,8 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
     assert.equal(succeeded.length, 1);
     assert.equal(failed.length, 1);
 
+    stale.allocatedAmountPaise = 100000;
+    await assert.rejects(stale.save(), mongoose.Error.VersionError);
     const fresh = await models.Budget.findById(tightBudget._id);
     assert.equal(fresh.committedAmountPaise, 600000);
   });
@@ -894,12 +951,149 @@ describe('Phase 2 Complete Backend E2E, Transactions, Security & Concurrency Tes
       body: { reason: 'Duplicate bank advice reconciliation.' },
     });
     assert.equal(rev.status, 200);
+    assert.equal((await api('POST', `/api/v1/payments/${payment._id}/reverse`, {
+      token: ctx.finToken, body: { reason: 'Repeated bank advice reversal.' },
+    })).status, 409);
     assert.equal(rev.json.data.payment.status, 'reversed');
     assert.equal(rev.json.data.invoice.outstandingAmountPaise, 10000000);
     assert.equal(rev.json.data.invoice.status, 'partially_paid');
     const budget = await models.Budget.findById(ctx.budgetA._id);
     assert.equal(budget.spentAmountPaise, 12656000);
     assert.equal(budget.committedAmountPaise, 0);
+  });
+
+  it('Rolls back an interrupted transaction on the isolated replica set', async () => {
+    const { runInTransaction } = await import('../utils/transaction.js');
+    const before = await models.Budget.findById(ctx.budgetA._id);
+    await assert.rejects(runInTransaction(async session => {
+      await models.Budget.updateOne({ _id: before._id }, { $inc: { committedAmountPaise: 100 } }, { session });
+      throw new Error('Interrupted workflow');
+    }), /Interrupted workflow/);
+    assert.equal((await models.Budget.findById(before._id)).committedAmountPaise, before.committedAmountPaise);
+  });
+
+  it('Starts production server on isolated replica set and shuts down gracefully', async () => {
+    const port = await getFreePort();
+    const child = spawn(process.execPath, ['server.js'], {
+      env: { ...process.env, NODE_ENV: 'production', BCRYPT_SALT_ROUNDS: '12', CLIENT_URL: 'https://demo.example.org', PORT: String(port) },
+      stdio: 'ignore',
+    });
+    const exit = new Promise(resolve => child.once('exit', resolve));
+    try {
+      await waitForPort(port);
+      const result = await fetch(`http://127.0.0.1:${port}/api/health`);
+      assert.equal(result.status, 200);
+      assert.equal(result.headers.get('x-content-type-options'), 'nosniff');
+    } finally {
+      child.kill('SIGTERM');
+      assert.equal(await exit, 0);
+    }
+  });
+
+  it('Renders long multi-page orders and bounded reports', async () => {
+    const { generatePurchaseOrderPdfBuffer } = await import('../services/pdfService.js');
+    const order = { ...ctx.po, supplierSnapshot: { companyName: 'Long Company '.repeat(12) },
+      items: Array.from({ length: 80 }, () => ({ ...ctx.po.items[0], nameSnapshot: 'Precision workstation '.repeat(8) })) };
+    const pdf = await generatePurchaseOrderPdfBuffer(order);
+    assert.ok(pdf.toString('latin1').split('/Type /Page\n').length > 3);
+    const rows = Array.from({ length: 5000 }, (_, n) => ({ name: 'Text '.repeat(30) + n }));
+    const cols = [{ header: 'Name', accessor: r => r.name }];
+    assert.equal(reportServiceMod.buildCsvString(cols, rows).split('\r\n').length, 5001);
+    const report = await reportServiceMod.buildSimpleReportPdfBuffer('Report', cols, rows);
+    assert.ok(report.toString('latin1').split('/Type /Page\n').length > 3);
+  });
+
+  it('Revokes the previous scope and fails closed for unassigned manager reports', async () => {
+    const changed = await api('PATCH', '/api/v1/users/' + ctx.mgrB._id, {
+      token: ctx.adminToken, body: { department: null },
+    });
+    assert.equal(changed.status, 200, changed.text);
+    assert.equal((await api('GET', '/api/v1/auth/me', { token: ctx.mgrBToken })).status, 401);
+    const token = await loginAs('mgrb@p2.local');
+    for (const path of ['reports/purchase-orders', 'reports/export?type=budgets&format=csv', 'quotations', 'goods-receipts']) {
+      assert.equal((await api('GET', '/api/v1/' + path, { token })).status, 403, path);
+    }
+  });
+
+  it('Checks report reads, inbox ownership, administrative controls and cancellation release', async () => {
+    async function request(method, path, body, token = ctx.adminToken) {
+      const response = await api(method, '/api/v1/' + path, { token, body });
+      assert.ok([200, 201].includes(response.status), path + ' ' + response.status + ' ' + response.json?.message);
+      return response.json.data;
+    }
+    for (const path of ['inventory/low-stock', 'payments', 'dashboard/supplier-performance',
+      'dashboard/department-spending', 'reports/purchase-orders', 'reports/spending', 'reports/inventory',
+      'reports/budgets', 'reports/invoices', 'reports/payments', 'suppliers/' + ctx.sup1._id]) {
+      await request('GET', path);
+    }
+    const [notice] = await request('GET', 'notifications', undefined, ctx.empToken);
+    const noticePath = 'notifications/' + notice._id + '/read';
+    assert.equal((await api('PATCH', '/api/v1/' + noticePath, { token: ctx.sup1Token })).status, 404);
+    await request('PATCH', noticePath, {}, ctx.empToken);
+    await request('PATCH', 'budgets/' + ctx.budgetA._id, { notes: 'Verified budget' });
+    const before = await models.Budget.findById(ctx.budgetA._id);
+    const { purchaseRequest: pr } = await request('POST', 'purchase-requests', {
+      title: 'Spare workstation', businessJustification: 'Spare stock for onboarding',
+      items: [{ product: ctx.product._id, quantity: 1 }], requiredDeliveryDate: dateAfter(60),
+    }, ctx.empToken);
+    const path = 'purchase-requests/' + pr._id;
+    await request('POST', path + '/submit', {}, ctx.empToken);
+    await request('POST', path + '/approve', {}, ctx.mgrAToken);
+    const items = [{ product: ctx.product._id, description: 'Workstation Laptop', quantity: 1, unitPricePaise: 5000000, gstRate: 18 }];
+    const quote = await request('POST', 'quotations', {
+      purchaseRequest: pr._id, supplier: ctx.sup2._id, items, estimatedDeliveryDays: 7, validUntil: dateAfter(60),
+    });
+    await request('POST', 'quotations/' + quote._id + '/reject', { reason: 'Unavailable schedule' });
+    const addr = { recipientName: 'HQ Receiving', line1: '100 Tech Park', city: 'Bengaluru', state: 'Karnataka', postalCode: '560001' };
+    const order = await request('POST', 'purchase-orders', {
+      purchaseRequest: pr._id, supplier: ctx.sup1._id, items,
+      deliveryAddressSnapshot: addr, billingAddressSnapshot: addr, expectedDeliveryDate: dateAfter(30),
+    });
+    const po = 'purchase-orders/' + order._id;
+    await request('PATCH', po, { notes: 'Pending stock check' });
+    await request('POST', po + '/submit', {});
+    await request('POST', po + '/approve', {});
+    const form = new FormData();
+    const pdf = await reportServiceMod.buildSimpleReportPdfBuffer('Invoice', [{ header: 'Item', accessor: row => row.description }], items);
+    form.append('document', new Blob([pdf], { type: 'application/pdf' }), 'invoice.pdf');
+    for (const [key, value] of Object.entries({ purchaseOrder: order._id, supplierInvoiceNumber: 'DOC-001',
+      items: JSON.stringify(items), invoiceDate: dateAfter(0), dueDate: dateAfter(30) })) form.append(key, value);
+    const invoice = await request('POST', 'invoices', form);
+    assert.equal((await api('POST', '/api/v1/' + po + '/cancel', {
+      token: ctx.procToken, body: { reason: 'Unresolved invoice' },
+    })).status, 409);
+    const doc = await api('GET', '/api/v1/invoices/' + invoice._id + '/document', { token: ctx.sup1Token });
+    assert.equal(doc.status, 200);
+    assert.deepEqual(doc.buffer, pdf);
+    const mismatch = await request('POST', 'invoices/' + invoice._id + '/match', {});
+    assert.equal(mismatch.invoice.status, 'discrepancy');
+    await request('POST', 'invoices/' + invoice._id + '/reject', { reason: 'No delivery' });
+    await request('POST', po + '/cancel', { reason: 'Order withdrawn' });
+    const after = await models.Budget.findById(ctx.budgetA._id);
+    assert.equal(after.committedAmountPaise, before.committedAmountPaise);
+    assert.equal(after.spentAmountPaise, before.spentAmountPaise);
+    await request('PATCH', 'products/' + ctx.product._id + '/status', { isActive: false });
+    await request('PATCH', 'suppliers/' + ctx.sup2._id + '/status', { status: 'suspended' });
+    await request('PATCH', 'users/' + ctx.supUser2._id + '/status', { status: 'inactive' });
+    assert.equal((await api('GET', '/api/v1/auth/me', { token: ctx.sup2Token })).status, 403);
+  });
+
+  it('Seeds the optional workflow twice on a separate disposable replica-set database', async () => {
+    const uri = process.env.MONGO_URI.replace('/smart_procurement_p2?', '/isolated_demo?');
+    assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:\d+\/isolated_demo\?/);
+    for (let n = 0; n < 2; n++) {
+      const child = spawn(process.execPath, ['scripts/seed.js'], {
+        env: { ...process.env, MONGO_URI: uri, ALLOW_DEV_SEED: 'true', SEED_INCLUDE_WORKFLOWS: 'true',
+          SEED_ADMIN_PASSWORD: TEST_PW, SEED_DEFAULT_USER_PASSWORD: TEST_PW, SEED_ADMIN_EMAIL: 'demo-admin@example.test' },
+        stdio: ['ignore', 'ignore', 'inherit'],
+      });
+      assert.equal(await new Promise(resolve => child.once('exit', resolve)), 0);
+    }
+    const db = mongoose.connection.useDb('isolated_demo');
+    assert.equal(await db.collection('users').countDocuments(), 6);
+    assert.equal(await db.collection('payments').countDocuments(), 1);
+    const budget = await db.collection('budgets').findOne({ spentAmountPaise: 5000000 });
+    assert.equal(budget.committedAmountPaise, 10340000);
   });
 
   it('Smart Alerts endpoint runs deterministic evaluation safely', async () => {

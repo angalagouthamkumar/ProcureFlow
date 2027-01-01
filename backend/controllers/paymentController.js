@@ -149,6 +149,10 @@ export const recordPayment = asyncHandler(async (req, res) => {
     const po = await PurchaseOrder.findById(invoice.purchaseOrder).session(session);
     if (!po) throw ApiError.conflict('Associated purchase order not found.');
 
+    if (po.status === 'cancelled' || invoice.currency !== po.currency || String(invoice.supplier) !== String(po.supplier)) {
+      throw ApiError.conflict('Payment requires an uncancelled order with matching supplier and currency.');
+    }
+
     // Atomic conditional update to prevent concurrent overpayment
     const nextPaid = invoice.amountPaidPaise + amountPaise;
     const nextOutstanding = invoice.grandTotalPaise - nextPaid;
@@ -163,6 +167,7 @@ export const recordPayment = asyncHandler(async (req, res) => {
       },
       {
         $inc: {
+          __v: 1,
           amountPaidPaise: amountPaise,
           outstandingAmountPaise: -amountPaise,
         },

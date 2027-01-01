@@ -1,3 +1,4 @@
+import { coversRequest } from '../services/supplierRecommendationService.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
 import PurchaseRequest from '../models/PurchaseRequest.js';
 import Quotation from '../models/Quotation.js';
@@ -60,6 +61,14 @@ function pushStatusHistory(po, user, fromStatus, toStatus, comments = '') {
     comments,
     changedAt: new Date(),
   });
+}
+
+function visibleOrder(auth, order) {
+  if (auth.role !== ROLES.SUPPLIER) return order;
+  const data = order.toJSON();
+  delete data.budget;
+  delete data.budgetReservedAmountPaise;
+  return data;
 }
 
 function canViewPurchaseOrder(auth, po) {
@@ -143,7 +152,7 @@ export const listPurchaseOrders = asyncHandler(async (req, res) => {
 
   return sendPaginated(res, {
     message: 'Purchase orders retrieved successfully.',
-    items,
+    items: items.map(item => visibleOrder(req.auth, item)),
     page,
     limit,
     total,
@@ -215,6 +224,8 @@ export const createPurchaseOrder = asyncHandler(async (req, res) => {
     if (!Array.isArray(rawItems) || rawItems.length === 0) {
       throw ApiError.badRequest('At least one line item is required.');
     }
+
+    if (!coversRequest(pr, rawItems)) throw ApiError.conflict('Order items must match approved request quantities.');
 
     const shippingChargesPaise = quotation
       ? quotation.shippingChargesPaise || 0
@@ -341,7 +352,9 @@ export const getPurchaseOrderById = asyncHandler(async (req, res) => {
     { path: 'department', select: 'name code' },
     { path: 'purchaseRequest', select: 'requestNumber title status' },
     { path: 'selectedQuotation', select: 'quotationNumber totalAmountPaise validUntil' },
-    { path: 'budget', select: 'name fiscalPeriod currency allocatedAmountPaise committedAmountPaise spentAmountPaise' },
+    ...(req.auth.role === ROLES.SUPPLIER ? [] : [
+      { path: 'budget', select: 'name fiscalPeriod currency allocatedAmountPaise committedAmountPaise spentAmountPaise' },
+    ]),
     { path: 'createdBy', select: 'name email role' },
     { path: 'approvedBy', select: 'name email role' },
   ]);
@@ -359,7 +372,7 @@ export const getPurchaseOrderById = asyncHandler(async (req, res) => {
 
   return sendSuccess(res, {
     message: 'Purchase order retrieved successfully.',
-    data: po,
+    data: visibleOrder(req.auth, po),
   });
 });
 
@@ -376,6 +389,11 @@ export const updatePurchaseOrder = asyncHandler(async (req, res) => {
   }
 
   if (req.body.items || req.body.shippingChargesPaise !== undefined) {
+    if (po.selectedQuotation) throw ApiError.conflict('Selected quotation prices and freight are fixed.');
+    const request = await PurchaseRequest.findById(po.purchaseRequest);
+    if (req.body.items && (!request || !coversRequest(request, req.body.items))) {
+      throw ApiError.conflict('Order items must match approved request quantities.');
+    }
     const computed = await buildPurchaseOrderItemsAndTotals({
       rawItems: req.body.items || po.items,
       shippingChargesPaise:
@@ -581,7 +599,7 @@ export const confirmPurchaseOrder = asyncHandler(async (req, res) => {
     relatedEntityId: po._id,
   });
 
-  return sendSuccess(res, { message: 'Purchase order confirmed.', data: po });
+  return sendSuccess(res, { message: 'Purchase order confirmed.', data: visibleOrder(req.auth, po) });
 });
 
 /**
@@ -634,7 +652,7 @@ export const shipPurchaseOrder = asyncHandler(async (req, res) => {
     relatedEntityId: po._id,
   });
 
-  return sendSuccess(res, { message: 'Shipment details recorded.', data: po });
+  return sendSuccess(res, { message: 'Shipment details recorded.', data: visibleOrder(req.auth, po) });
 });
 
 /**
@@ -647,6 +665,11 @@ export const cancelPurchaseOrder = asyncHandler(async (req, res) => {
     if (!po) throw ApiError.notFound('Purchase order not found.');
 
     assertPoTransitionAllowed(po.status, PURCHASE_ORDER_STATUS.CANCELLED);
+    const activeInvoice = await Invoice.exists({
+      purchaseOrder: po._id,
+      status: { $nin: [INVOICE_STATUS.REJECTED, INVOICE_STATUS.CANCELLED] },
+    }).session(session);
+    if (activeInvoice) throw ApiError.conflict('Resolve linked invoices before cancelling the order.');
 
     let releasedAmountPaise = 0;
     if (po.budget && po.budgetReservedAmountPaise > 0) {

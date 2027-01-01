@@ -60,6 +60,13 @@ export const listGoodsReceipts = asyncHandler(async (req, res) => {
     filter.purchaseOrder = req.query.purchaseOrder;
   }
 
+  if (req.auth.role === ROLES.MANAGER) {
+    if (!req.auth.departmentId) throw ApiError.forbidden('Department assignment required.');
+    const scope = { department: req.auth.departmentId };
+    if (filter.purchaseOrder) scope._id = filter.purchaseOrder;
+    filter.purchaseOrder = { $in: await PurchaseOrder.distinct('_id', scope) };
+  }
+
   if (req.query.supplier) {
     if (!isValidObjectId(String(req.query.supplier))) {
       throw ApiError.badRequest('Invalid supplier filter ID.');

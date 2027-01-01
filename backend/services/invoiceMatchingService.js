@@ -96,7 +96,7 @@ export async function performThreeWayMatch({
   const otherInvQuery = Invoice.find({
     purchaseOrder: purchaseOrder._id,
     _id: { $ne: invoice._id },
-    status: { $nin: [INVOICE_STATUS.REJECTED, INVOICE_STATUS.CANCELLED] },
+    status: { $in: [INVOICE_STATUS.MATCHED, INVOICE_STATUS.APPROVED, INVOICE_STATUS.PARTIALLY_PAID, INVOICE_STATUS.PAID] },
   });
   if (session) otherInvQuery.session(session);
   const otherInvoices = await otherInvQuery;
@@ -182,6 +182,17 @@ export async function performThreeWayMatch({
         notes: `Invoice unit price (${invItem.unitPricePaise} paise) exceeds approved PO unit price (${poItem.unitPricePaise} paise) for "${invItem.description}".`,
       });
     }
+  }
+
+  const billed = otherInvoices.reduce((sum, other) => sum + other.grandTotalPaise, 0);
+  if (invoice.grandTotalPaise > purchaseOrder.grandTotalPaise - billed) {
+    hasPriceMismatch = true;
+    discrepancies.push({
+      field: 'grandTotalPaise',
+      expected: Math.max(0, purchaseOrder.grandTotalPaise - billed),
+      actual: invoice.grandTotalPaise,
+      notes: 'Total exceeds remaining order value after discounts and prior invoices.',
+    });
   }
 
   // 7. Recompute totals server-side to detect tax/total tampering

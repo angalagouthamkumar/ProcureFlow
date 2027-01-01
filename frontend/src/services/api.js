@@ -5,7 +5,9 @@ export const token = () => sessionStorage.getItem(key)
 export const saveToken = (value) =>
   value ? sessionStorage.setItem(key, value) : sessionStorage.removeItem(key)
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1',
+  baseURL:
+    import.meta.env.VITE_API_BASE_URL ||
+    (import.meta.env.PROD ? '/api/v1' : 'http://localhost:5001/api/v1'),
   timeout: 20000,
 })
 api.interceptors.request.use((c) => {
@@ -31,7 +33,9 @@ api.interceptors.response.use(
         body?.code === 'ACCOUNT_INACTIVE')
     )
       window.dispatchEvent(new Event('session-ended'))
-    const details = body?.errors?.map((x) => [x.field, x.message].filter(Boolean).join(' — ')).join(' ')
+    const details = body?.errors
+      ?.map((x) => [x.field, x.message].filter(Boolean).join(' — '))
+      .join(' ')
     const message =
       [body?.message, details].filter(Boolean).join(' ') ||
       (e.code === 'ECONNABORTED'

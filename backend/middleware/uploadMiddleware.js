@@ -184,6 +184,9 @@ export function createDocumentUploader(category = 'quotations', fieldName = 'doc
             )
           );
         }
+        res.once('finish', () => {
+          if (!req.uploadCommitted) removeUploadedFileSafe(req.uploadedRelativePath);
+        });
         req.uploadedRelativePath = `${category}/${req.file.filename}`;
       }
 

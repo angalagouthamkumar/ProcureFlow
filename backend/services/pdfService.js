@@ -86,8 +86,9 @@ export function generatePurchaseOrderPdfBuffer(po) {
     const orgContact = process.env.ORGANIZATION_CONTACT || 'procurement@smartprocure.local';
 
     // Header banner
-    doc.font('Helvetica-Bold').fontSize(18).fillColor('#0f172a').text(orgName, startX, 40);
-    doc.font('Helvetica').fontSize(9).fillColor('#4b5563').text(orgContact, startX, 62);
+    doc.font('Helvetica-Bold').fontSize(18).fillColor('#0f172a').text(orgName, startX, 40, { width: 285 });
+    doc.font('Helvetica').fontSize(9).fillColor('#4b5563').text(orgContact, startX, doc.y + 2, { width: 285 });
+    const orgBottom = doc.y;
 
     doc.font('Helvetica-Bold').fontSize(16).fillColor('#1e3a5f').text('PURCHASE ORDER', startX + 300, 40, {
       width: 215,
@@ -101,7 +102,7 @@ export function generatePurchaseOrderPdfBuffer(po) {
       align: 'right',
     });
 
-    let y = 110;
+    let y = Math.max(110, orgBottom + 10);
 
     // Prominent DRAFT banner when unapproved draft
     if (po.status === PURCHASE_ORDER_STATUS.DRAFT) {
@@ -124,9 +125,9 @@ export function generatePurchaseOrderPdfBuffer(po) {
     doc.font('Helvetica-Bold').fontSize(9).fillColor('#1f2937').text('SUPPLIER', startX, y);
     doc.font('Helvetica').fontSize(8.5).fillColor('#374151');
     doc.text(sup.companyName || po.supplier?.companyName || 'N/A', startX, y + 14, { width: 245 });
-    if (sup.supplierCode) doc.text(`Code: ${sup.supplierCode}`, startX, doc.y + 1);
-    if (sup.email) doc.text(`Email: ${sup.email}`, startX, doc.y + 1);
-    if (sup.gstin) doc.text(`GSTIN: ${sup.gstin}`, startX, doc.y + 1);
+    if (sup.supplierCode) doc.text(`Code: ${sup.supplierCode}`, startX, doc.y + 1, { width: 245 });
+    if (sup.email) doc.text(`Email: ${sup.email}`, startX, doc.y + 1, { width: 245 });
+    if (sup.gstin) doc.text(`GSTIN: ${sup.gstin}`, startX, doc.y + 1, { width: 245 });
     const leftEndY = doc.y;
 
     doc.font('Helvetica-Bold').fontSize(9).fillColor('#1f2937').text('ORDER TERMS', startX + 270, y);
@@ -154,7 +155,12 @@ export function generatePurchaseOrderPdfBuffer(po) {
       const label = item.skuSnapshot
         ? `${item.nameSnapshot} (${item.skuSnapshot})`
         : item.nameSnapshot;
+      doc.font('Helvetica').fontSize(8);
       const rowHeight = Math.max(
+        doc.heightOfString(`${item.quantity} ${item.unitOfMeasurement || ''}`, { width: 42 }) + 10,
+        doc.heightOfString(formatMoney(item.discountPaise, po.currency), { width: 58 }) + 10,
+        doc.heightOfString(formatMoney(item.unitPricePaise, po.currency), { width: 70 }) + 10,
+        doc.heightOfString(formatMoney(item.lineTotalPaise, po.currency), { width: 77 }) + 10,
         22,
         doc.heightOfString(label, { width: 175, fontSize: 8 }) + 10
       );
@@ -199,12 +205,12 @@ export function generatePurchaseOrderPdfBuffer(po) {
       y = 40;
     }
     y += 14;
-    const labelX = startX + 310;
-    const valueX = startX + 415;
+    const labelX = startX + 260;
+    const valueX = startX + 365;
     const writeTotalRow = (label, value, bold = false) => {
       doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(bold ? 10 : 8.5).fillColor(bold ? '#0f172a' : '#374151');
       doc.text(label, labelX, y, { width: 100, align: 'right' });
-      doc.text(value, valueX, y, { width: 100, align: 'right' });
+      doc.text(value, valueX, y, { width: 150, align: 'right' });
       y += bold ? 18 : 14;
     };
 

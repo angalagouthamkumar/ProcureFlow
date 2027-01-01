@@ -48,8 +48,12 @@ function evaluateQuotationCompleteness(quotation, reqMap) {
   }
 
   const coverageRatio = Number((matchedCount / reqMap.size).toFixed(4));
-  const isComplete = missingKeys.length === 0 && qtyMismatches.length === 0;
+  const isComplete = quoteMap.size === reqMap.size && missingKeys.length === 0 && qtyMismatches.length === 0;
   return { isComplete, coverageRatio, missingKeys, qtyMismatches };
+}
+
+export function coversRequest(request, items) {
+  return evaluateQuotationCompleteness({ items }, buildRequirementMap(request)).isComplete;
 }
 
 function clamp0to100(val) {

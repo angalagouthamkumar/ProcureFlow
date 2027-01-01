@@ -69,7 +69,7 @@ export default function Compare() {
                     {!r.completeness.isComplete && (
                       <p className="error">Incomplete coverage. Check missing quantities.</p>
                     )}
-                    {op && (
+                    {op && r.completeness.isComplete && (
                       <Button
                         primary={r.rank === 1}
                         onClick={() => pick({ op, row: { ...r, _id: r.quotationId } })}

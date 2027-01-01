@@ -244,6 +244,7 @@ const purchaseRequestSchema = new Schema(
   },
   {
     timestamps: true,
+    optimisticConcurrency: true,
     toJSON: {
       virtuals: true,
       transform(_doc, ret) {

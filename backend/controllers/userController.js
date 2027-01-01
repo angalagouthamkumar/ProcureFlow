@@ -197,7 +197,7 @@ export const getUserById = asyncHandler(async (req, res) => {
  * PATCH /api/v1/users/:id
  */
 export const updateUser = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.params.id);
+  const user = await User.findById(req.params.id).select('+tokenVersion');
   if (!user) {
     throw ApiError.notFound('User not found.');
   }
@@ -215,6 +215,12 @@ export const updateUser = asyncHandler(async (req, res) => {
     departmentId: nextDepartment,
     supplierId: nextSupplier,
   });
+
+  if (String(nextDepartment || '') !== String(user.department || '') ||
+      String(nextSupplier || '') !== String(user.supplier || '')) {
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.accessChangedAt = new Date();
+  }
 
   if (Object.prototype.hasOwnProperty.call(updates, 'name')) user.name = updates.name.trim();
   if (Object.prototype.hasOwnProperty.call(updates, 'department')) user.department = updates.department;
@@ -338,6 +344,8 @@ export const updateUserRole = asyncHandler(async (req, res) => {
     supplier: user.supplier,
   };
 
+  if (nextRole !== user.role || String(nextDepartment || '') !== String(user.department || '') ||
+      String(nextSupplier || '') !== String(user.supplier || '')) user.accessChangedAt = new Date();
   user.role = nextRole;
   user.department = nextRole === ROLES.SUPPLIER ? null : nextDepartment;
   user.supplier = nextRole === ROLES.SUPPLIER ? nextSupplier : null;

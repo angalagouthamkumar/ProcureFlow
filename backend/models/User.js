@@ -99,6 +99,7 @@ const userSchema = new Schema(
       type: Date,
       default: null,
     },
+    accessChangedAt: { type: Date, select: false },
     tokenVersion: {
       type: Number,
       default: 0,

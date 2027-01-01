@@ -18,7 +18,7 @@ npm ci
 npm run dev
 ```
 
-Open http://localhost:5173. By default the client uses http://localhost:5000/api/v1. Set VITE_API_BASE_URL in frontend/.env.local for a different trusted API. Configure CLIENT_URL on the server for the exact client origin. The frontend uses a strict port to avoid silent CORS mismatches. Vite client variables are public. Set VITE_PUBLIC_REGISTRATION=true only when the server enables public employee signup. The server enforces this independently. No discovery or password-reset endpoint exists.
+Open http://localhost:5173. By default the client uses http://localhost:5001/api/v1. Set VITE_API_BASE_URL in frontend/.env.local for a different trusted API. Configure CLIENT_URL on the server for the exact client origin. The frontend uses a strict port to avoid silent CORS mismatches. Vite client variables are public. Set VITE_PUBLIC_REGISTRATION=true only when the server enables public employee signup. The server enforces this independently. No discovery or password-reset endpoint exists.
 
 Use an administrator-provisioned account. For demonstrations, follow the isolated seeding instructions in backend setup. The default employee and manager belong to different departments. Create a user in the manager’s department for the approval scenario. Do not seed an organizational database for tests.
 
@@ -57,3 +57,5 @@ npm run e2e
 ```
 
 The browser suite requires Google Chrome, a local mongod executable on PATH, the backend dependencies and permission to bind loopback ports. It starts Express, Vite and a fresh temporary replica set, seeds demo fixtures with random credentials and prints a temporary screenshot directory. It uses the backend’s token helper for an expired-session fixture. QUICK=1 skips the width sweep. Run the backend regression suite separately with npm test from backend. Never point the workflow runner at live data.
+
+Production builds replace a local development API URL with /api/v1. Supply a trusted HTTPS API base for separate hosting. See [browser verification](../docs/TESTING.md).

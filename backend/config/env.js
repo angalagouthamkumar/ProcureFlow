@@ -100,7 +100,7 @@ export function loadConfig({ requireDatabase = true } = {}) {
     );
   }
 
-  const port = parsePositiveInt(process.env.PORT, 5000, { min: 1, max: 65535 });
+  const port = parsePositiveInt(process.env.PORT, 5001, { min: 1, max: 65535 });
   const mongoUri = requireDatabase
     ? validateMongoUri(process.env.MONGO_URI)
     : process.env.MONGO_URI
@@ -111,6 +111,13 @@ export function loadConfig({ requireDatabase = true } = {}) {
 
   const clientOrigins = parseOrigins(process.env.CLIENT_URL);
   const allowPublicRegistration = parseBoolean(process.env.ALLOW_PUBLIC_REGISTRATION, false);
+  if (nodeEnv === 'production') {
+    if (clientOrigins.some(origin => !URL.canParse(origin) || new URL(origin).protocol !== 'https:' ||
+        new URL(origin).origin !== origin || origin.includes('*'))) {
+      throw new Error('Production CLIENT_URL requires exact HTTPS origins.');
+    }
+    if (allowPublicRegistration) throw new Error('Disable public registration in production.');
+  }
   const trustProxy = parseBoolean(process.env.TRUST_PROXY, false);
 
   const requestBodyLimit = (process.env.REQUEST_BODY_LIMIT || '1mb').trim();

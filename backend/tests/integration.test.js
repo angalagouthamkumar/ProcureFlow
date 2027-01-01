@@ -106,7 +106,7 @@ describe('Phase 1 Backend Integration & Database Tests', () => {
     process.env.MONGO_URI = `mongodb://127.0.0.1:${mongoPort}/smart_procurement_test`;
 
     mongodProc = spawn(
-      '/opt/homebrew/bin/mongod',
+      process.env.MONGOD_BINARY || 'mongod',
       ['--dbpath', dbDir, '--port', String(mongoPort), '--bind_ip', '127.0.0.1', '--quiet', '--logpath', path.join(dbDir, 'mongod.log')],
       { stdio: 'ignore' }
     );
@@ -184,11 +184,11 @@ describe('Phase 1 Backend Integration & Database Tests', () => {
     if (dbMod) {
       await dbMod.disconnectDB();
     }
-    if (mongodProc && !mongodProc.killed) {
-      mongodProc.kill('SIGTERM');
+    if (mongodProc?.pid && mongodProc.exitCode === null && mongodProc.signalCode === null) {
+      // Never remove the database directory while mongod is flushing its journal.
       await new Promise((resolve) => {
         mongodProc.once('exit', resolve);
-        setTimeout(resolve, 3000);
+        mongodProc.kill('SIGTERM');
       });
     }
     if (dbDir && fs.existsSync(dbDir)) {
